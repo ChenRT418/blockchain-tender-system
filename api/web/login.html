@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · 链上招投标</title>
+<link rel="stylesheet" href="/static/app.css?v=7">
+<style>
+  body { background: var(--bg); }
+  .login { min-height: 100vh; display: grid; grid-template-columns: 1.08fr 1fr; }
+
+  /* 左侧品牌区 */
+  .side {
+    position: relative; overflow: hidden; color: #e9edf4;
+    background: linear-gradient(180deg, #131a26 0%, #0e141d 100%);
+    padding: 48px 56px 40px; display: flex; flex-direction: column; justify-content: space-between;
+    animation: rise 420ms var(--ease) both;
+  }
+  .side .brandline { display: flex; align-items: center; gap: 12px; font-weight: 600; font-size: 15px; }
+  .side .mark {
+    width: 32px; height: 32px; border-radius: 8px; background: #e9edf4; color: #131a26;
+    display: grid; place-items: center; font-weight: 700; font-size: 16px;
+  }
+  .side h1 { font-size: 32px; line-height: 1.36; font-weight: 600; letter-spacing: -.01em; margin: 0 0 16px; }
+  .side > div { animation: rise 420ms var(--ease) 60ms both; }
+  .side h1 em { font-style: normal; color: #9dc0ff; }
+  .side .desc { font-size: 13px; line-height: 1.9; color: #a7b0c0; max-width: 440px; }
+  .side ul { list-style: none; margin: 32px 0 0; padding: 0; display: flex; flex-direction: column; gap: 16px; max-width: 440px; }
+  .side li { display: flex; gap: 12px; font-size: 13px; color: #c3cbd8; line-height: 1.6; }
+  .side li b { color: #f2f5f9; font-weight: 600; }
+  .side li .ico {
+    flex: 0 0 auto; width: 26px; height: 26px; border-radius: 7px; margin-top: 1px;
+    background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.10);
+    display: grid; place-items: center; font-size: 12px; color: #9aa7bb; font-family: var(--mono);
+  }
+  .side .foot { font-size: 12px; color: #8b93a3; display: flex; gap: 16px; flex-wrap: wrap; }
+  .side .foot span::before { content: "·"; margin-right: 8px; color: #4d6284; }
+  .side .foot span:first-child::before { content: ""; margin: 0; }
+
+  /* 右侧登录卡 */
+  .panel { display: grid; place-items: center; padding: 44px 32px; background: var(--bg); }
+  .card {
+    width: 100%; max-width: 430px; background: #fff; border: 1px solid var(--line);
+    border-radius: 16px; padding: 32px 32px 28px;
+    box-shadow: 0 12px 32px rgba(16, 24, 40, .08), 0 1px 3px rgba(16, 24, 40, .04);
+    animation: rise 420ms var(--ease) 80ms both;
+  }
+  .card h2 { font-size: 21px; margin: 0 0 4px; }
+  .card .sub { font-size: 12px; color: var(--mut); margin-bottom: 24px; }
+
+  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; background: #f1f3f6; padding: 4px; border-radius: 11px; margin-bottom: 18px; }
+  .tabs button {
+    border: 0; background: transparent; padding: 8px 4px; border-radius: 8px; cursor: pointer;
+    font-size: 12px; color: var(--mut); font-family: inherit;
+    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  }
+  .tabs button:hover { color: var(--fg); }
+  .tabs button.on { background: #fff; color: var(--fg); font-weight: 600; box-shadow: 0 1px 3px rgba(16,24,40,.10); }
+
+  .opts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; min-height: 64px; }
+  .opt {
+    display: flex; align-items: center; gap: 12px; padding: 12px;
+    border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+    transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+    background: #fff; text-align: left; font-family: inherit;
+  }
+  .opt:hover { border-color: var(--line-strong); background: #fafbfc; }
+  .opt.on { border-color: var(--brand); background: var(--brand-soft); }
+  .radio { flex: 0 0 auto; width: 15px; height: 15px; border-radius: 50%; border: 2px solid #c7ced8; background: #fff; }
+  .opt.on .radio { border-color: var(--brand); background: var(--brand); box-shadow: inset 0 0 0 3px #fff; }
+  .opt .nm { font-size: 14px; font-weight: 600; }
+  .opt .ad { font-family: var(--mono); font-size: 11px; color: var(--faint); margin-top: 2px; }
+  .opt .end { margin-left: auto; font-size: 11px; color: var(--faint); }
+  .opt .end.tag { color: var(--brand-ink); background: #fff; border: 1px solid #d6e2fb; padding: 1px 7px; border-radius: 20px; }
+
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 12px; color: var(--mut); margin-bottom: 6px; font-weight: 500; }
+  .pwd { position: relative; }
+  .pwd input { width: 100%; padding-right: 60px; }
+  .pwd .peek {
+    position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+    border: 0; background: none; font-size: 12px; color: var(--mut); cursor: pointer; padding: 4px 8px;
+  }
+  .pwd .peek:hover { color: var(--brand-ink); }
+
+  .err {
+    display: none; font-size: 12px; color: var(--danger); background: #fdeaea;
+    border: 1px solid #f6cfcc; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; line-height: 1.5;
+  }
+  .err.show { display: block; }
+  .btn-login {
+    width: 100%; padding: 11px 0; border: 0; border-radius: 10px; cursor: pointer;
+    background: var(--brand); color: #fff; font-size: 14px; font-weight: 600; font-family: inherit;
+    transition: background-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+  }
+  .btn-login:hover { background: #245fd6; }
+  .btn-login:active { transform: scale(.99); }
+  .btn-login:disabled { background: #a9bde0; cursor: default; }
+  .hintline { margin-top: 16px; font-size: 12px; color: var(--faint); line-height: 1.75; text-align: center; }
+  .hintline b { color: var(--mut); font-weight: 600; }
+  .hintline kbd {
+    font-family: var(--mono); font-size: 11px; background: #f1f3f6; border: 1px solid var(--line-strong);
+    border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; color: var(--fg);
+  }
+
+  @media (max-width: 900px) {
+    .login { grid-template-columns: 1fr; }
+    .side { display: none; }
+    .panel { padding: 28px 18px; }
+  }
+  .empty.mini { font-size:12px; color:var(--faint); padding:16px 4px; }
+</style>
+</head>
+<body>
+<div class="login">
+  <aside class="side">
+    <div class="brandline"><span class="mark">链</span><span>链上招投标与履约托管</span></div>
+
+    <div>
+      <h1>让每一次招标<br>都<em>留在链上</em>，改不了。</h1>
+      <p class="desc">
+        投标报价在开标前只有哈希上链，任何人都看不到价；<br>
+        定标、验收、放款由合约按里程碑自动执行；<br>
+        保证金锁定、退还、转履约，每一笔都能回到交易哈希。
+      </p>
+      <ul>
+        <li><span class="ico">01</span><span><b>三个入口，一套账本</b><br>招标方、投标方、监管方看到的是同一份链上数据</span></li>
+        <li><span class="ico">02</span><span><b>密钥不出本机</b><br>登录只换取演示票据，签名仍由本地进程完成</span></li>
+        <li><span class="ico">03</span><span><b>全程可回溯</b><br>从立项到最后一期放款，每一步都有交易哈希</span></li>
+      </ul>
+    </div>
+
+    <div class="foot">
+      <span>本地演示环境</span><span>anvil · chainId 31337</span><span>数据不离开本机</span>
+    </div>
+  </aside>
+
+  <main class="panel">
+    <form class="card" id="form" autocomplete="off">
+      <h2>登录控制台</h2>
+      <p class="sub">选择身份，进入对应的操作台</p>
+
+      <div class="tabs" id="tabs">
+        <button type="button" data-role="tenderer" class="on">招标方</button>
+        <button type="button" data-role="bidder">投标方</button>
+        <button type="button" data-role="regulator">监管方</button>
+        <button type="button" data-role="committee">监管委员</button>
+      </div>
+
+      <div class="opts" id="opts"><div class="empty mini">正在读取演示账户…</div></div>
+
+      <div class="field">
+        <label for="pwd">登录密码</label>
+        <div class="pwd">
+          <input id="pwd" type="password" placeholder="输入密码" autocomplete="current-password">
+          <button class="peek" type="button" id="peek">显示</button>
+        </div>
+      </div>
+
+      <div class="err" id="err"></div>
+      <button class="btn-login" id="submit" type="submit">登录</button>
+
+      <p class="hintline">
+        本地演示密码 <kbd>123456</kbd> · 账户来自 <b>accounts.json</b><br>
+        登录票据 8 小时内有效，私钥始终留在后端
+      </p>
+    </form>
+  </main>
+</div>
+
+<script>
+const SESSION_KEY = "tender.session";
+const DEFAULT_PAGE = {
+  tenderer: "/tenderer",
+  bidder: "/bidder",
+  regulator: "/regulator",
+  committee: "/multisig",
+};
+const $ = (s) => document.querySelector(s);
+
+let role = "tenderer";
+let accounts = [];
+let picked = null;
+
+/* 已登录就直接进对应的台 */
+try {
+  const sess = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null");
+  if (sess && sess.account && DEFAULT_PAGE[sess.account.role]) {
+    location.replace(DEFAULT_PAGE[sess.account.role]);
+  }
+} catch (e) { /* 票据坏了就当没登录 */ }
+
+/* 只接受站内相对路径，避免被 next 参数带去外站 */
+function nextPage() {
+  const raw = new URLSearchParams(location.search).get("next") || "";
+  return raw.startsWith("/") && !raw.startsWith("//") ? raw : "";
+}
+
+function shortAddr(a) {
+  return a.slice(0, 8) + "…" + a.slice(-6);
+}
+
+function renderOpts() {
+  const box = $("#opts");
+  if (!accounts.length) {
+    box.innerHTML = '<div class="empty" style="font-size:12.5px;color:var(--faint);padding:14px 2px">这个角色下没有可登录的账户</div>';
+    return;
+  }
+  box.innerHTML = accounts.map((a) => `
+    <button type="button" class="opt${picked === a.address ? " on" : ""}" data-addr="${a.address}">
+      <span class="radio"></span>
+      <span>
+        <span class="nm">${a.name}</span>
+        <div class="ad">${shortAddr(a.address)}</div>
+      </span>
+      <span class="end tag">${a.role_label}</span>
+    </button>`).join("");
+  box.querySelectorAll(".opt").forEach((el) => {
+    el.addEventListener("click", () => {
+      picked = el.dataset.addr;
+      renderOpts();
+    });
+  });
+}
+
+async function loadRole(r) {
+  role = r;
+  picked = null;
+  document.querySelectorAll("#tabs button").forEach((b) =>
+    b.classList.toggle("on", b.dataset.role === r));
+  accounts = [];
+  renderOpts();
+  try {
+    const res = await fetch(`/api/auth/accounts?role=${r}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "读取账户失败");
+    accounts = data.accounts;
+    picked = accounts[0] ? accounts[0].address : null;
+    renderOpts();
+  } catch (e) {
+    $("#opts").innerHTML = `<div class="empty" style="font-size:12.5px;color:var(--danger);padding:14px 2px">${e.message}</div>`;
+  }
+}
+
+function showErr(msg) {
+  const box = $("#err");
+  box.textContent = msg;
+  box.classList.toggle("show", Boolean(msg));
+}
+
+async function submit() {
+  if (!picked) { showErr("先选一个账户"); return; }
+  const password = $("#pwd").value;
+  if (!password) { showErr("请输入密码。本地演示密码是 123456"); $("#pwd").focus(); return; }
+
+  const btn = $("#submit");
+  btn.disabled = true;
+  btn.textContent = "正在登录…";
+  showErr("");
+  try {
+    const res = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address: picked, password }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `登录失败（HTTP ${res.status}）`);
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify({
+      token: data.token, account: data.account, at: Date.now(),
+    }));
+    location.replace(nextPage() || DEFAULT_PAGE[data.account.role] || "/");
+  } catch (e) {
+    showErr(e.message);
+    btn.disabled = false;
+    btn.textContent = "登录";
+  }
+}
+
+document.querySelectorAll("#tabs button").forEach((b) => {
+  b.addEventListener("click", () => loadRole(b.dataset.role));
+});
+$("#peek").addEventListener("click", () => {
+  const input = $("#pwd");
+  const show = input.type === "password";
+  input.type = show ? "text" : "password";
+  $("#peek").textContent = show ? "隐藏" : "显示";
+});
+$("#form").addEventListener("submit", (e) => { e.preventDefault(); submit(); });
+
+loadRole("tenderer");
+</script>
+</body>
+</html>

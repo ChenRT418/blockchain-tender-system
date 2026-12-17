@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>投标方门户 · 链上招投标</title>
+<link rel="stylesheet" href="/static/app.css?v=7">
+</head>
+<body>
+<div id="topbar" class="topbar"></div>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <h1>投标方门户</h1>
+      <p class="sub">报价与盐只在你的浏览器里生成和保管，平台只把承诺哈希转发上链；揭示期才公开比价</p>
+    </div>
+    <button class="btn" id="btnRefresh">刷新数据</button>
+  </div>
+
+  <div class="kpis" id="kpis">
+    <div class="kpi"><div class="k">账户余额</div><div class="v" id="kBalance">—<small>ETH</small></div><div class="s" id="kAddr">—</div></div>
+    <div class="kpi"><div class="k">可提取余额</div><div class="v" id="kWithdraw">—<small>ETH</small></div><div class="s">保证金退款与罚没所得</div></div>
+    <div class="kpi"><div class="k">累计中标</div><div class="v" id="kWon">—<small>ETH</small></div><div class="s" id="kWonCount">—</div></div>
+    <div class="kpi"><div class="k">参与项目</div><div class="v" id="kCount">—<small>个</small></div><div class="s">已提交承诺</div></div>
+  </div>
+
+  <section class="card spaced-b" id="regCard">
+    <div class="card-head">
+      <h2>企业资质上链</h2>
+      <span class="hint" id="regHint">营业执照只存 SHA-256，原文留在本地</span>
+    </div>
+    <div id="regBody"><div class="empty">正在读取资质状态…</div></div>
+  </section>
+
+  <div class="grid2 wide">
+    <section>
+      <div class="section-head">
+        <h2>我的投标</h2>
+        <div class="flex">
+          <button class="btn ghost" id="btnExportV" title="把本机保存的投标凭证导出成 JSON 备份">导出凭证</button>
+          <button class="btn ghost" id="btnImportV" title="从备份文件恢复投标凭证">导入凭证</button>
+          <input type="file" id="vFile" accept="application/json,.json" class="hidden-file">
+        </div>
+      </div>
+      <div class="tip offset">凭证（报价 + 盐）只存在这台浏览器，平台与服务端都看不到。清缓存、换浏览器、换电脑之前先导出，否则开标时无法揭示。</div>
+      <div id="mine" class="stack"><div class="empty">正在读取…</div></div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>正在招标</h2>
+        <span class="hint" id="openCount"></span>
+      </div>
+      <div id="open" class="stack"><div class="empty">正在读取…</div></div>
+    </section>
+  </div>
+</main>
+
+<script src="/static/common.js?v=6"></script>
+<script>
+let portfolio = null;
+
+function stepsHTML(item) {
+  if (!item.milestone_count) return '';
+  let out = '<div class="steps">';
+  for (let i = 0; i < item.milestone_count; i++) {
+    const done = i < item.accepted;
+    const next = i === item.accepted;
+    const cls = done ? 'done' : (next && item.next_milestone_status === 'submitted' ? 'submitted' : (next ? 'next' : ''));
+    const label = done ? '已放款' : (next && item.next_milestone_status === 'submitted' ? '待验收' : (next ? '进行中' : '未开始'));
+    out += `<div class="step ${cls}"><b>第 ${i + 1} 期</b>${label}</div>`;
+  }
+  return out + '</div>';
+}
+
+function revealArea(item) {
+  if (item.my_price_eth) {
+    return `<div class="flex" style="margin-top:10px">
+      <span class="tag-s">已揭示</span>
+      <span class="muted small">我的报价</span>
+      <span class="price">${App.fmtEth(item.my_price_eth)} ETH</span>
+      ${item.is_winner ? '<span class="badge green">中标</span>' : ''}
+    </div>`;
+  }
+  if (item.state === 1) {
+    return `<div class="flex" style="margin-top:10px"><span class="tag-s">未到揭示期</span>
+      <span class="muted small">承诺截止后开放解释，<b data-deadline="${item.commit_deadline}" data-prefix="还剩 " data-tone="auto">—</b></span></div>`;
+  }
+  if (item.state >= 3) {
+    return `<div class="flex" style="margin-top:10px"><span class="tag-s">未揭示</span>
+      <span class="muted small">${item.is_winner ? '' : '开标时未揭示，保证金已被罚没'}</span></div>`;
+  }
+  const v = App.vouchers.get(item.tender, App.account ? App.account.address : '');
+  if (!v) {
+    return `<div class="flex" style="margin-top:10px"><span class="tag-s">无法揭示</span>
+      <span class="muted small">本机没有这份报价的凭证（盐）。平台不保存盐，换浏览器或清过缓存就找不回来了。</span></div>`;
+  }
+  if (!item.can_reveal) {
+    return `<div class="flex" style="margin-top:10px"><span class="tag-s">无法揭示</span>
+      <span class="muted small">已过揭示截止时间，保证金会被罚没</span></div>`;
+  }
+  return `<div class="flex" style="margin-top:10px;flex-wrap:wrap;gap:8px">
+    <span class="tag-s">凭证在本机</span>
+    <span class="muted small">我的报价 ${App.esc(v.price_eth)} ETH + 盐，只在浏览器里</span>
+    <span class="muted small">揭示截止 <b data-deadline="${item.reveal_deadline}" data-prefix="还剩 " data-tone="auto">—</b></span>
+  </div>`;
+}
+
+function actionsHTML(item) {
+  const out = [];
+  if (item.can_reveal) out.push(`<button class="btn primary" data-act="reveal" data-addr="${item.tender}">揭示我的报价</button>`);
+  if (item.can_submit) out.push(`<button class="btn primary" data-act="submit" data-addr="${item.tender}" data-id="${item.next_milestone}">提交第 ${item.next_milestone + 1} 期交付物</button>`);
+  if (item.can_claim_overdue) out.push(`<button class="btn primary" data-act="claim_overdue" data-addr="${item.tender}" data-id="${item.next_milestone}">招标方逾期未验收，自行提款（第 ${item.next_milestone + 1} 期）</button>`);
+  if (item.can_withdraw) out.push(`<button class="btn" data-act="withdraw" data-addr="${item.tender}">提取 ${App.fmtEth(item.withdrawable_eth)} ETH</button>`);
+  out.push(`<a class="btn ghost" href="/regulator?tender=${item.tender}">时间线</a>`);
+  return out.join('');
+}
+
+function mineHTML(item) {
+  return `<article class="card">
+    <div class="proj-head">
+      <div>
+        <div class="proj-title">${App.esc(item.title || '未命名项目')}</div>
+        <div class="proj-sub">${item.tender}</div>
+      </div>
+      <div class="flex">${item.is_winner ? '<span class="badge green">中标</span>' : ''}${App.stateBadge(item)}</div>
+    </div>
+    <div class="metas">
+      <div class="m"><span>我的承诺</span><b class="mono">${item.commit_hash ? item.commit_hash.slice(0, 10) + '…' : '—'}</b></div>
+      <div class="m"><span>保证金</span><b>${App.fmtEth(item.bond_eth)} ETH</b></div>
+      <div class="m"><span>保证金状态</span><b>${App.esc(item.bond_label)}</b></div>
+      <div class="m"><span>中标价</span><b>${item.winning_price_eth ? App.fmtEth(item.winning_price_eth) + ' ETH' : '—'}</b></div>
+      <div class="m"><span>已放款</span><b>${App.fmtEth(item.released_eth)} ETH</b></div>
+      <div class="m"><span>揭示失败</span><b>${item.my_fails} 次</b></div>
+    </div>
+    ${stepsHTML(item)}
+    ${revealArea(item)}
+    <div class="actions">${actionsHTML(item)}</div>
+  </article>`;
+}
+
+function openHTML(item) {
+  return `<article class="card tight" data-open="${item.address}">
+    <div class="proj-head" style="margin-bottom:8px">
+      <div>
+        <div class="proj-title" style="font-size:14px">${App.esc(item.title || '未命名项目')}</div>
+        <div class="proj-sub">${App.short(item.tenderer)}</div>
+      </div>
+      <span class="badge blue">公告中</span>
+    </div>
+    <div class="metas" style="border:none;padding:6px 0 10px;grid-template-columns:1fr 1fr">
+      <div class="m"><span>预算</span><b>${App.fmtEth(item.budget_eth)} ETH</b></div>
+      <div class="m"><span>保证金</span><b>${App.fmtEth(item.bid_bond_eth)} ETH</b></div>
+      <div class="m" style="grid-column:1/-1"><span>承诺截止</span><b data-deadline="${item.commit_deadline_ts}" data-prefix="剩 " data-tone="auto">—</b></div>
+    </div>
+    <div class="field" style="margin-bottom:8px">
+      <label>我的报价（ETH）</label>
+      <input type="number" step="0.01" min="0.01" class="priceInput" value="${(Number(item.budget_eth) * 0.9).toFixed(2)}" data-budget="${item.budget_eth}">
+    </div>
+    <button class="btn primary block" data-act="commit" data-addr="${item.address}">提交密封承诺</button>
+    <div class="tip" style="text-align:center">承诺时锁定 ${App.fmtEth(item.bid_bond_eth)} ETH 保证金</div>
+  </article>`;
+}
+
+async function loadRegistry() {
+  if (!App.account) return;
+  const box = document.getElementById('regBody');
+  try {
+    const r = await App.api(`/api/registry/${App.account.address}`);
+    const exp = r.expires_at ? new Date(r.expires_at * 1000).toLocaleDateString('zh-CN') : '长期';
+    if (r.registered || r.status === 1) {
+      const cls = r.status === 2 ? 'ok' : r.status === 1 ? 'warn' : 'err';
+      box.innerHTML = `<div class="metas" style="border:none;padding:0;grid-template-columns:repeat(4,1fr)">
+        <div class="m"><span>审核状态</span><b>${r.status_label}</b></div>
+        <div class="m"><span>资质等级</span><b>${r.level} 级</b></div>
+        <div class="m"><span>有效期至</span><b>${exp}</b></div>
+        <div class="m"><span>可投标</span><b>${r.eligible ? '是' : '否'}</b></div>
+      </div>
+      <div class="tip mono" style="margin-top:8px">执照哈希 ${r.license_hash || '—'}</div>
+      <div class="tip" style="margin-top:6px">${
+        r.status === 1
+          ? '申请已上链，<b>等待监管多签 2/3 审核通过</b>。审核通过前，要求资质备案的项目会直接拒绝你的承诺。'
+          : r.status === 2
+          ? '审核已通过，可以投标要求资质备案的项目。'
+          : '当前状态不能投标。补正材料后可重新提交申请。'
+      }</div>`;
+      return;
+    }
+    box.innerHTML = `<div class="flex" style="align-items:flex-end;gap:10px;flex-wrap:wrap">
+      <div class="field" style="margin:0;min-width:150px"><label>资质等级</label>
+        <select id="regLevel"><option value="1">1 级</option><option value="2">2 级</option><option value="3" selected>3 级</option><option value="4">4 级</option><option value="5">5 级</option></select></div>
+      <div class="field" style="margin:0;min-width:150px"><label>有效期（天）</label>
+        <input id="regDays" type="number" min="0" max="3650" value="365"></div>
+      <div class="field" style="margin:0;flex:1;min-width:220px"><label>营业执照（任意格式）</label>
+        <input id="regFile" type="file"></div>
+      <button class="btn primary" id="btnRegister">上传并提交资质申请</button>
+    </div>
+    <div class="tip" style="margin-top:8px">提交后是「待审核」，要等监管多签批准才生效。链上只写哈希与等级，不写企业名称与证照内容。</div>`;
+    document.getElementById('btnRegister').onclick = registerCompany;
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${App.esc(e.message)}</div>`;
+  }
+}
+
+async function registerCompany() {
+  const btn = document.getElementById('btnRegister');
+  const file = document.getElementById('regFile').files[0];
+  const level = Number(document.getElementById('regLevel').value);
+  const days = Number(document.getElementById('regDays').value);
+  if (!file) return App.toast('先选一张营业执照文件', 'err');
+  await App.busy(btn, async () => {
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('kind', 'license');
+      const res = await fetch('/api/document', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + App.session.token },
+        body: fd,
+      });
+      const doc = await res.json();
+      if (!res.ok) throw new Error(doc.detail || '上传失败');
+      const r = await App.api('/api/tx/register', {
+        method: 'POST',
+        body: { license_hash: '0x' + doc.sha256, level, expires_days: days },
+      });
+      App.toast(`资质申请已上链（gas ${r.gas}），等监管多签审核`, 'ok', 6000);
+      await loadRegistry();
+    } catch (e) {
+      App.toast(e.message + (e.code ? `（${e.code}）` : ''), 'err', 8000);
+    }
+  });
+}
+
+async function load() {
+  if (!App.account) return;
+  try {
+    portfolio = await App.api(`/api/account/${App.account.address}/portfolio`);
+    const p = portfolio;
+    document.getElementById('kBalance').innerHTML = `${App.fmtEth(p.balance_eth)}<small>ETH</small>`;
+    document.getElementById('kAddr').textContent = p.address;
+    document.getElementById('kWithdraw').innerHTML = `${App.fmtEth(p.total_withdrawable_eth)}<small>ETH</small>`;
+    document.getElementById('kWon').innerHTML = `${App.fmtEth(p.total_won_eth)}<small>ETH</small>`;
+    document.getElementById('kWonCount').textContent = `中标 ${p.items.filter((i) => i.is_winner).length} 个项目`;
+    document.getElementById('kCount').innerHTML = `${p.items.length}<small>个</small>`;
+
+    document.getElementById('mine').innerHTML = p.items.length
+      ? p.items.map(mineHTML).join('')
+      : `<div class="empty">还没投过标。右边挑一个正在招标的项目，填个报价试试。</div>`;
+
+    const joined = new Set(p.items.map((i) => i.tender.toLowerCase()));
+    const list = await App.api('/api/tenders?limit=200');
+    const open = list.items.filter(
+      (t) => t.state === 1 && !joined.has(t.address.toLowerCase()) && t.tenderer.toLowerCase() !== p.address.toLowerCase()
+    );
+    document.getElementById('openCount').textContent = `${open.length} 个可投`;
+    document.getElementById('open').innerHTML = open.length
+      ? open.map(openHTML).join('')
+      : `<div class="empty">暂时没有可投项目。等招标方发布，或用右上角身份切到招标方自己发一个。</div>`;
+  } catch (e) {
+    document.getElementById('mine').innerHTML = `<div class="empty">${App.esc(e.message)}</div>`;
+  }
+}
+
+document.getElementById('open').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-act="commit"]');
+  if (!btn) return;
+  const card = btn.closest('[data-open]');
+  const input = card.querySelector('.priceInput');
+  const priceText = input.value.trim();
+  const price = Number(priceText);
+  const budget = Number(input.dataset.budget);
+  if (!price || price <= 0) return App.toast('报价必须大于 0', 'err');
+  if (price > budget) return App.toast('报价高于预算，开标会直接流标', 'err');
+
+  /* 承诺哈希在浏览器里算：salt 随机生成，报价文本文本参与 abi.encode，
+     服务端只收到一个哈希，拿不到报价，也拿不到盐。 */
+  let salt;
+  let hash;
+  try {
+    salt = App.randomSalt();
+    hash = App.commitHashOf(priceText, salt, App.account.address, App.chainId, btn.dataset.addr);
+  } catch (e) {
+    return App.toast(e.message, 'err');
+  }
+  if (!confirm(`确认以 ${priceText} ETH 投标？\n\n报价与盐只在你这台浏览器里，平台看不到。\n承诺上链后截止前不可修改。`)) return;
+
+  /* 先把凭证落地，再上链：万一上链后页面崩了，盐还在 */
+  App.vouchers.put({
+    tender: btn.dataset.addr,
+    bidder: App.account.address,
+    price_eth: priceText,
+    salt,
+    commit_hash: hash,
+    created_at: new Date().toISOString(),
+    revealed: false,
+    reveal_tx: null,
+  });
+
+  await App.busy(btn, async () => {
+    try {
+      const r = await App.api('/api/tx/commit', { method: 'POST', body: { tender: btn.dataset.addr, commit_hash: hash } });
+      const v = App.vouchers.get(btn.dataset.addr, App.account.address);
+      if (v) App.vouchers.put({ ...v, commit_tx: r.hash });
+      App.toast(`承诺已上链，锁定 ${App.fmtEth(r.bond_eth)} ETH 保证金。凭证存在本机，记得点"导出凭证"备份。`, 'ok', 9000);
+      await load();
+    } catch (e) {
+      /* 上链失败，这份没生效的凭证要删掉，免得列表里出现"投了但链上没有" */
+      App.vouchers.drop(btn.dataset.addr, App.account.address);
+      App.toast(e.message + (e.code ? `（${e.code}）` : ''), 'err', 8000);
+    }
+  });
+});
+
+document.getElementById('mine').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn) return;
+  const act = btn.dataset.act;
+  const addr = btn.dataset.addr;
+
+  if (act === 'reveal') {
+    const v = App.vouchers.get(addr, App.account.address);
+    if (!v) {
+      return App.toast('本机找不到这份报价的凭证（盐），无法揭示。平台不保存盐，请先导入凭证备份。', 'err', 9000);
+    }
+    if (!confirm(`揭示后报价 ${v.price_eth} ETH 会公开，无法撤回。确认揭示？`)) return;
+    await App.busy(btn, async () => {
+      try {
+        const r = await App.api('/api/tx/reveal', { method: 'POST', body: { tender: addr, price_eth: v.price_eth, salt: v.salt } });
+        if (r.revealed) {
+          App.vouchers.put({ ...v, revealed: true, reveal_tx: r.hash });
+          App.toast(`揭示成功，报价 ${App.fmtEth(r.price_eth)} ETH 已公开`, 'ok', 6000);
+        } else {
+          App.toast('揭示失败：哈希不匹配，记一次失败', 'err', 8000);
+        }
+        await load();
+      } catch (e) {
+        App.toast(e.message + (e.code ? `（${e.code}）` : ''), 'err', 8000);
+      }
+    });
+    return;
+  }
+
+  if (act === 'withdraw') {
+    await App.busy(btn, async () => {
+      try {
+        const r = await App.api('/api/tx/withdraw', { method: 'POST', body: { tender: addr } });
+        App.toast(`已提取 ${App.fmtEth(r.amount_eth)} ETH 到账户`, 'ok', 6000);
+        await load();
+      } catch (e) {
+        App.toast(e.message, 'err');
+      }
+    });
+    return;
+  }
+
+  if (act === 'claim_overdue') {
+    const id = Number(btn.dataset.id);
+    if (!confirm(`招标方提交后 7 天未验收，按合约这一期视为通过。\n确认把第 ${id + 1} 期的钱提到你的账户？`)) return;
+    await App.busy(btn, async () => {
+      try {
+        const r = await App.api('/api/tx/claim_overdue', { method: 'POST', body: { tender: addr, id } });
+        App.toast(`已自行提款 ${App.fmtEth(r.amount_eth)} ETH`, 'ok', 6000);
+        await load();
+      } catch (e) {
+        App.toast(e.message + (e.code ? `（${e.code}）` : ''), 'err', 8000);
+      }
+    });
+    return;
+  }
+
+  if (act === 'submit') openDeliverable(addr, Number(btn.dataset.id));
+});
+
+function openDeliverable(addr, id) {
+  App.openDrawer(
+    `提交第 ${id + 1} 期交付物`,
+    `项目 ${App.short(addr)} · 只把文件哈希写链，文件本体留在本地`,
+    `<div class="field">
+       <label>选择文件（可选）</label>
+       <input type="file" id="dvFile">
+       <div class="tip">任意格式，最大 32MB。上传后自动算 SHA-256。</div>
+     </div>
+     <div class="field">
+       <label>或填一段说明文字</label>
+       <textarea id="dvText" placeholder="例：本期交付《需求规格说明书》v1.2，共 68 页。"></textarea>
+     </div>
+     <div class="btn-row">
+       <button class="btn primary" id="dvSubmit">提交并上链</button>
+       <button class="btn ghost" onclick="App.closeDrawer()">取消</button>
+     </div>
+     <div class="txline" id="dvTx"></div>`
+  );
+
+  document.getElementById('dvSubmit').onclick = async function () {
+    const file = document.getElementById('dvFile').files[0];
+    const text = document.getElementById('dvText').value.trim();
+    if (!file && !text) return App.toast('选个文件，或填一段说明', 'err');
+    await App.busy(this, async () => {
+      try {
+        let body = { tender: addr, id };
+        if (file) {
+          const fd = new FormData();
+          fd.append('file', file);
+          fd.append('kind', 'deliverable');
+          fd.append('tender', addr);
+          const res = await fetch('/api/document', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + App.session.token },
+            body: fd,
+          });
+          const doc = await res.json();
+          if (!res.ok) throw new Error(doc.detail || '上传失败');
+          body.file_hash = '0x' + doc.sha256;
+          body.file_name = file.name;
+          document.getElementById('dvTx').textContent = `文件哈希 0x${doc.sha256.slice(0, 24)}…`;
+        } else {
+          body.text = text;
+        }
+        const r = await App.api('/api/tx/submit_milestone', { method: 'POST', body });
+        App.toast(`第 ${id + 1} 期交付物已提交，等待招标方验收`, 'ok', 6000);
+        App.closeDrawer();
+        await load();
+      } catch (e) {
+        App.toast(e.message + (e.code ? `（${e.code}）` : ''), 'err', 8000);
+      }
+    });
+  };
+}
+
+document.getElementById('btnExportV').onclick = () => {
+  const n = App.vouchers.export(App.account.address);
+  App.toast(n ? `已导出 ${n} 份凭证，存到你自己放心的地方` : '本机还没有凭证可导出', n ? 'ok' : 'err');
+};
+
+document.getElementById('btnImportV').onclick = () => document.getElementById('vFile').click();
+
+document.getElementById('vFile').onchange = async (ev) => {
+  const f = ev.target.files[0];
+  if (!f) return;
+  try {
+    const n = await App.vouchers.import(f);
+    App.toast(`导入 ${n} 份凭证`, n ? 'ok' : 'err');
+    await load();
+  } catch (e) {
+    App.toast('文件解析失败：' + e.message, 'err');
+  }
+  ev.target.value = '';
+};
+
+document.getElementById('btnRefresh').onclick = () => load();
+
+App.init('bidder', async () => {
+  App.setRefresh(load);
+  await loadRegistry();
+  await load();
+});
+</script>
+</body>
+</html>

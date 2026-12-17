@@ -1,0 +1,8 @@
+{
+  "rpc_url": "http://127.0.0.1:8545",
+  "api_host": "127.0.0.1",
+  "api_port": 8000,
+  "poll_interval": 1.0,
+  "batch_size": 500,
+  "confirmations": 0
+}

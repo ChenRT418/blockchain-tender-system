@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>总览 · 链上招投标</title>
+<link rel="stylesheet" href="/static/app.css?v=7">
+<style>
+  /* 总览卡片：整块可点，进项目详情（监管视图）。
+     2026-12 之前这里是服务端渲染的独立页面，没有顶栏，从导航点「总览」进来就出不去了。 */
+  .projs { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(292px, 1fr)); }
+  .proj {
+    display: block; color: inherit; padding: 20px; position: relative;
+    transition: border-color var(--t-base) var(--ease), box-shadow var(--t-base) var(--ease);
+  }
+  .proj:hover {
+    text-decoration: none; border-color: var(--line-strong);
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 8px 20px rgba(16, 24, 40, .07);
+  }
+  .proj .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .proj .t { font-weight: 600; font-size: 14px; line-height: 1.45; word-break: break-word; }
+  .proj .ad {
+    font-family: var(--mono); font-size: 12px; color: var(--faint); margin-top: 4px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .proj .metas { margin-top: 8px; padding: 10px 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .proj .win { font-size: 12px; color: var(--mut); margin-top: 12px; }
+  .proj .win b { color: var(--fg); font-weight: 600; }
+  .proj .win .mono { font-family: var(--mono); font-size: 12px; }
+  .empty {
+    grid-column: 1 / -1; background: var(--card); border: 1px dashed var(--line-strong);
+    border-radius: var(--radius); padding: 48px 20px; text-align: center;
+    color: var(--faint); font-size: 13px; line-height: 1.9;
+  }
+  .empty.err { border-color: #f0c9c5; color: var(--danger); }
+  .empty code { font-family: var(--mono); font-size: 12px; color: var(--mut); }
+  @media (max-width: 720px) {
+    .projs { grid-template-columns: 1fr; }
+    .page-head { flex-direction: column; }
+  }
+</style>
+</head>
+<body>
+<div id="topbar" class="topbar"></div>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <h1>链上招投标 · 控制台</h1>
+      <p class="sub">链是主库，这里是它的投影 · <span id="count">正在读取…</span></p>
+    </div>
+    <div class="btn-row">
+      <a class="btn" href="/docs" target="_blank">接口文档</a>
+      <button class="btn" id="btnRefresh" type="button">刷新</button>
+    </div>
+  </div>
+
+  <div class="projs stagger" id="list">
+    <div class="empty">正在读取项目…</div>
+  </div>
+</main>
+
+<script src="/static/common.js"></script>
+<script>
+const esc = App.esc;
+const LIST = App.$("#list");
+const COUNT = App.$("#count");
+const LIMIT = 20;
+
+/* 卡片沿用旧版信息密度：标题 + 状态、地址、预算/保证金/期数/参与家数、中标结果 */
+function card(o) {
+  const win = o.winner
+    ? `<b class="mono">${esc(App.short(o.winner))}</b>${
+        o.winning_price_eth ? ` · <b>${esc(App.fmtEth(o.winning_price_eth))}</b> ETH` : ""
+      }`
+    : "<b>—</b>";
+  return `<a class="card proj" href="/regulator?tender=${encodeURIComponent(o.address)}">
+    <div class="top">
+      <span class="t">${esc(o.title || "未命名")}</span>
+      ${App.stateBadge(o)}
+    </div>
+    <div class="ad" title="${esc(o.address)}">${esc(o.address)}</div>
+    <div class="metas">
+      <div class="m"><span>预算</span><b>${esc(App.fmtEth(o.budget_eth))} ETH</b></div>
+      <div class="m"><span>保证金</span><b>${esc(App.fmtEth(o.bid_bond_eth))} ETH</b></div>
+      <div class="m"><span>工期</span><b>${esc(o.milestone_count)} 期</b></div>
+      <div class="m"><span>参与</span><b>${esc(o.participant_count)} 家</b></div>
+    </div>
+    <div class="win">中标 ${win}</div>
+  </a>`;
+}
+
+function emptyHTML(text, err) {
+  return `<div class="empty${err ? " err" : ""}">${text}</div>`;
+}
+
+async function load() {
+  try {
+    const d = await App.api(`/api/tenders?limit=${LIMIT}`);
+    const n = (d.items || []).length;
+    COUNT.textContent =
+      d.total > n ? `共 ${d.total} 个项目 · 按创建区块倒序，显示最近 ${n} 个`
+                  : `共 ${d.total} 个项目 · 按创建区块倒序`;
+    LIST.innerHTML = n
+      ? d.items.map(card).join("")
+      : emptyHTML('还没有项目。<br><code>8-阶段3验收.bat</code> 可以造一批演示数据。');
+  } catch (e) {
+    COUNT.textContent = "读取失败";
+    LIST.innerHTML = emptyHTML(esc(e.message) + "<br>确认 5-启动查询接口.bat 的窗口还开着。", true);
+  }
+}
+
+App.$("#btnRefresh").addEventListener("click", load);
+App.init("home", load);
+</script>
+</body>
+</html>

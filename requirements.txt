@@ -1,0 +1,16 @@
+# 查询接口与索引器的 Python 依赖
+# 版本在 Windows + Python 3.13.12 上实际跑通过（forge test 85 通过、三端页面 + 多签全流程走通）。
+# 一律锁死：这套项目的 ABI 解码、gas 估算、票据签名都踩过版本差异，
+# 升级 web3 或 pydantic 之前先跑一遍 1-跑测试.bat 与 8-阶段3验收.bat。
+fastapi==0.162.0
+starlette==1.10.0
+uvicorn==0.54.0
+pydantic==2.14.2
+python-multipart==0.0.34
+web3==8.0.0
+eth-account==0.14.0
+eth-abi==6.0.0
+eth-utils==6.0.0
+eth-typing==6.0.0
+hexbytes==2.0.0
+pycryptodome==3.24.1

@@ -1,0 +1,673 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>合规与计费 · 链上招投标</title>
+<link rel="stylesheet" href="/static/app.css?v=7">
+<style>
+  .layers { display:grid; grid-template-columns:1fr 1fr; gap:0; }
+  .layer { padding:16px 20px; }
+  .layer + .layer { border-left:1px solid var(--line); }
+  .layer .tag { display:inline-flex; align-items:center; gap:6px; font-size:12px; padding:4px 8px; border-radius:99px; margin-bottom:8px; }
+  .layer.demo .tag { background:#dbeafe; color:#1e40af; }
+  .layer.prod .tag { background:#e5e7eb; color:#374151; }
+  .layer h3 { margin:0 0 4px; font-size:14px; }
+  .layer .one { font-size:12px; color:var(--mut); margin:0 0 10px; }
+  .layer dl { margin:0; display:grid; grid-template-columns:64px 1fr; gap:6px 10px; font-size:12px; }
+  .layer dt { color:var(--faint); }
+  .layer dd { margin:0; color:var(--fg); }
+  @media (max-width:860px){ .layers{grid-template-columns:1fr} .layer + .layer{border-left:0;border-top:1px solid var(--line)} }
+  .money { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+  .neg { color:#b91c1c; }
+  .stmt { margin:0; padding-left:20px; font-size:13px; line-height:1.75; color:var(--mut); }
+  .stmt li { margin-bottom:4px; }
+  .recharge { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .recharge input { width:132px; padding:8px 12px; border:1px solid var(--line); border-radius:8px;
+    background:var(--panel); color:var(--fg); font:inherit; font-size:13px; }
+  .recharge input:focus { outline:2px solid var(--brand-soft); border-color:var(--brand); }
+  .who { font-size:12px; color:var(--mut); }
+  .scope-bar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:0 0 16px;
+    padding:12px 16px; border-radius:10px; border:1px solid var(--line); background:var(--panel);
+    font-size:13px; color:var(--mut); border-left-width:3px; }
+  .scope-bar b { color:var(--fg); font-size:13px; }
+  .scope-bar.all { border-left-color:var(--brand); }
+  .scope-bar.self { border-left-color:var(--ok); }
+  .scope-bar.anon { border-left-color:var(--warn); }
+  .scope-bar .btn { margin-left:auto; }
+  .catbar { height:6px; border-radius:3px; background:var(--brand-soft); overflow:hidden; }
+  .catbar i { display:block; height:100%; background:var(--brand); }
+
+  /* ---------- 图表：环形图 + 趋势图（原生 SVG，无外部依赖） ---------- */
+  .chart-donut { display:flex; flex-wrap:wrap; align-items:center; gap:16px; padding:16px; }
+  .chart-donut svg.donut { display:block; flex:0 0 auto; }
+  .donut text, .trend text { font-family:inherit; }
+  .legend { flex:1 1 148px; min-width:148px; display:flex; flex-direction:column; gap:7px; }
+  .legend .row { display:flex; align-items:center; gap:8px; font-size:12px; min-width:0; }
+  .legend .sw { width:9px; height:9px; border-radius:2px; flex:0 0 auto; }
+  .legend .nm { flex:1 1 auto; color:var(--fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .legend .pc { font-family:var(--mono); font-size:12px; color:var(--mut); font-variant-numeric:tabular-nums; }
+  .chart-scroll { overflow-x:auto; overflow-y:hidden; padding:6px 12px 0; max-width:100%; }
+  .chart-scroll svg.trend { display:block; }
+  .chart-scroll rect { transition:opacity .12s; }
+  .chart-scroll rect.bar:hover { opacity:.75; }
+  /* 首帧生长。renderDonut / renderTrend 数据没变就不重绘，所以不会每 8 秒重播一次 */
+  @keyframes donut-in { from { opacity:0; transform: scale(.96); } to { opacity:1; transform:none; } }
+  @keyframes bar-grow { from { transform: scaleY(.02); } to { transform: scaleY(1); } }
+  .chart-donut svg.donut { animation: donut-in 420ms var(--ease) both; transform-origin:50% 50%; }
+  .chart-scroll rect.bar { transform-box: fill-box; transform-origin:50% 100%; animation: bar-grow 420ms var(--ease) both; }
+  @media (prefers-reduced-motion: reduce) { .chart-donut svg.donut, .chart-scroll rect.bar { animation:none; } }
+  .chart-note { margin:8px 16px 16px; }
+  .chart-tip { position:fixed; z-index:80; display:none; pointer-events:none;
+    background:var(--card); border:1px solid var(--line-strong); border-radius:8px;
+    box-shadow:var(--shadow); padding:8px 10px; font-size:12px; color:var(--fg); }
+  .chart-tip .t { font-weight:600; margin-bottom:4px; }
+  .chart-tip .l { display:flex; gap:12px; justify-content:space-between; color:var(--mut); font-size:12px; }
+  .chart-tip .l b { font-family:var(--mono); font-weight:600; color:var(--fg); font-variant-numeric:tabular-nums; }
+  @media (max-width:1180px) { .chart-donut { justify-content:center; } }
+  .table th.first { padding-left:16px; }
+  .table th.w-88 { width:88px; }
+  .loading-cell { padding:28px; }
+  .recharge-who { margin:0 0 12px; }
+  .recharge-note { margin:12px 0 0; }
+  .foot-note { margin:16px 0 32px; line-height:1.75; }
+  @media (min-width:1021px) { .grid2 { grid-template-columns:448px minmax(0,1fr); } }
+</style>
+</head>
+<body>
+<div id="topbar" class="topbar"></div>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <h1>合规与计费</h1>
+      <p class="sub">演示层把每笔交易的 gas 折算成测试通证 TST，用来演示链上资源是有成本的；生产层关闭 gas、资金全部走人民币通道</p>
+    </div>
+    <div class="btn-row">
+      <span class="badge gray" id="headBadge">链高 —</span>
+      <a class="btn" href="/docs" target="_blank">接口文档</a>
+      <button class="btn" id="btnRefresh">刷新</button>
+    </div>
+  </div>
+
+  <div class="scope-bar anon" id="scopeBar"></div>
+
+  <section class="card flush spaced-b">
+    <div class="layers">
+      <div class="layer demo">
+        <span class="tag">当前运行</span>
+        <h3>原型演示层 · Anvil 本地私有链</h3>
+        <p class="one">合约、事件、gas 全部真实执行，但账户里的币是本机测试币</p>
+        <dl>
+          <dt>链</dt><dd>单机 anvil，chainId 31337，只监听 127.0.0.1</dd>
+          <dt>资源费</dt><dd>保留 gas，由测试通证 TST 记账抵扣</dd>
+          <dt>资金</dt><dd>测试币，无价值、不可转账、不可提现、不可兑换</dd>
+          <dt>用途</dt><dd>开发、调试、答辩演示</dd>
+        </dl>
+      </div>
+      <div class="layer prod">
+        <span class="tag">落地方案</span>
+        <h3>生产合规层 · 联盟链 + 人民币通道</h3>
+        <p class="one">同一套合约规则，换掉链环境与资金通道即可上线</p>
+        <dl>
+          <dt>链</dt><dd>联盟链，四方各持节点，CA 证书 + 实名准入</dd>
+          <dt>资源费</dt><dd>关闭 gas，节点成本由联盟成员分摊、平台承担</dd>
+          <dt>资金</dt><dd>保证金、服务费走银行存管或持牌第三方支付</dd>
+          <dt>上链</dt><dd>只存证：标书哈希、状态、事件日志、归档锚点</dd>
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <div class="kpis stagger">
+    <div class="kpi"><div class="k" id="kGasLabel">累计 gas</div><div class="v" id="kGas">—</div><div class="s" id="kGasSub">— 笔交易</div></div>
+    <div class="kpi"><div class="k" id="kFeeLabel">累计手续费</div><div class="v" id="kFee"><span id="feeNum">—</span><small>TST</small></div><div class="s" id="kFeeEth">— ETH</div></div>
+    <div class="kpi"><div class="k">计价口径</div><div class="v compact" id="kRate">—</div><div class="s">固定演示价，不取行情</div></div>
+    <div class="kpi"><div class="k">链上时间</div><div class="v compact" id="kTime">—</div><div class="s" id="kHead">—</div></div>
+  </div>
+
+  <div class="grid2">
+    <section class="card flush">
+      <div class="card-head bar">
+        <h2>gas 消耗构成</h2>
+        <span class="hint">按业务类别</span>
+      </div>
+      <div class="chart-donut" id="donutWrap">
+        <div class="empty fill">正在读取…</div>
+      </div>
+      <div class="legend padded" id="donutLegend"></div>
+    </section>
+
+    <section class="card flush">
+      <div class="card-head bar">
+        <h2>逐笔 gas 趋势</h2>
+        <span class="hint">按区块从早到晚</span>
+      </div>
+      <div class="chart-scroll" id="trendWrap">
+        <div class="empty boxed">正在读取…</div>
+      </div>
+      <p class="hint chart-note" id="trendNote"></p>
+    </section>
+  </div>
+
+  <div class="grid2">
+    <section class="card flush">
+      <div class="card-head bar">
+        <h2 id="acctTitle">账户计费余额</h2>
+        <span class="hint">预置额度 + 模拟充值 − 已消耗</span>
+      </div>
+      <div class="table-wrap">
+        <table class="table" id="tblAccts">
+          <thead>
+            <tr>
+              <th class="first">账户</th>
+              <th>角色</th>
+              <th class="num">充值(元)</th>
+              <th class="num">已消耗</th>
+              <th class="num">TST 余额</th>
+            </tr>
+          </thead>
+          <tbody><tr><td colspan="5" class="center muted loading-cell">正在读取…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="stack">
+      <div class="card">
+        <div class="card-head"><h2>模拟充值</h2><span class="hint">人民币 → TST，单向</span></div>
+        <p class="who recharge-who" id="rechargeWho">登录后可以给自己的账户充值。</p>
+        <div class="recharge">
+          <input id="inpYuan" type="number" min="1" max="100000" step="1" placeholder="金额（元）" disabled>
+          <button class="btn" id="btnRecharge" disabled>确认充值</button>
+          <a class="btn ghost sm" id="loginHint" href="/login?next=%2Fbilling">去登录</a>
+        </div>
+        <p class="hint recharge-note">演示记账：1 元 = 1 TST。不接支付、不出凭证，也没有反向兑换入口。</p>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>三条口径</h2></div>
+        <ul class="stmt" id="statements"><li>正在读取…</li></ul>
+      </div>
+    </section>
+  </div>
+
+  <div class="grid2">
+    <section class="card flush">
+      <div class="card-head bar">
+        <h2 id="catTitle">按业务类别</h2>
+        <span class="hint">gas 消耗的分布</span>
+      </div>
+      <div class="table-wrap">
+        <table class="table" id="tblCats">
+          <thead><tr><th class="first">类别</th><th class="num">笔数</th><th class="num">gas</th><th class="num">TST</th><th class="w-88">占比</th></tr></thead>
+          <tbody><tr><td colspan="5" class="center muted loading-cell">—</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card flush">
+      <div class="card-head bar">
+        <h2 id="recentTitle">最近计费明细</h2>
+        <span class="hint">每笔交易一条</span>
+      </div>
+      <div class="table-wrap tall">
+        <table class="table" id="tblRecent">
+          <thead><tr><th class="first">区块</th><th>业务</th><th>发起方</th><th class="num">gas</th><th class="num">TST</th><th>交易</th></tr></thead>
+          <tbody><tr><td colspan="6" class="center muted loading-cell">—</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <p class="hint foot-note">
+    口径说明：手续费 = gasUsed × gasPrice，按 1 ETH = 3,000 元的固定演示价折算成人民币，再按 1 元 = 1 TST 记账。
+    TST 只写在本地 SQLite 的账本里，不上链、不转账、不提现；生产方案不使用任何代币。
+  </p>
+</main>
+
+<script src="/static/common.js?v=6"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = App.esc;
+let session = null;
+
+function readSession() {
+  try { return JSON.parse(sessionStorage.getItem("tender.session") || "null"); } catch (e) { return null; }
+}
+
+function fmtTime(ts) {
+  const d = new Date(Number(ts) * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function renderScope(d) {
+  curScope = d.scope || "anon";
+  const bar = $("#scopeBar");
+  const who = d.viewer ? `${d.viewer.name} · ${d.viewer.address.slice(0, 10)}…` : "";
+  bar.className = "scope-bar " + curScope;
+  if (curScope === "all") {
+    bar.innerHTML = `<b>全平台账单 · 监管视角</b><span>全部账户与全部链上交易，用于对账与抽查</span>`;
+  } else if (curScope === "self") {
+    bar.innerHTML = `<b>我的账单</b><span>只统计 ${esc(who)} 名下发起的交易；别人看不到你的，你也看不到别人的</span>`;
+  } else {
+    bar.innerHTML = `<b>未登录 · 只看费率</b><span>${esc(d.scope_note || "")}</span>`
+      + `<a class="btn ghost sm" href="/login?next=%2Fbilling">登录查看我的账单</a>`;
+  }
+  const self = curScope === "self";
+  $("#kGasLabel").textContent = self ? "我的 gas" : "累计 gas";
+  $("#kFeeLabel").textContent = self ? "我的手续费" : "累计手续费";
+  $("#acctTitle").textContent = self ? "我的计费余额" : "账户计费余额";
+  $("#catTitle").textContent = self ? "我的 gas 构成" : "按业务类别";
+  $("#recentTitle").textContent = self ? "我的计费明细" : "最近计费明细";
+}
+
+function lockTables(tip) {
+  const cell = (n) => `<tr><td colspan="${n}" class="center muted" style="padding:28px">${esc(tip)}</td></tr>`;
+  $("#tblAccts tbody").innerHTML = cell(5);
+  $("#tblCats tbody").innerHTML = cell(5);
+  $("#tblRecent tbody").innerHTML = cell(6);
+}
+
+/* 首次拿到数字时从 0 滚上去；之后的 8 秒刷新直接落位，避免每轮都跳 */
+const counted = new Set();
+function countTo(el, target, fmt) {
+  if (!el) return;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (counted.has(el.id) || reduce) { el.textContent = fmt(target); return; }
+  counted.add(el.id);
+  let finished = false;
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    el.textContent = fmt(target);   // 末帧一律落到真实值，不给四舍五入留误差
+  };
+  const t0 = performance.now();
+  const tick = (now) => {
+    if (finished) return;
+    const k = Math.min(1, (now - t0) / 520);
+    if (k >= 1) { done(); return; }
+    el.textContent = fmt(target * (1 - Math.pow(1 - k, 3)));
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  /* 标签页在后台时 rAF 会停，兜一个定时器，0.6 秒后一定落到真实数字 */
+  setTimeout(done, 600);
+}
+
+function renderMode(d) {
+  $("#kRate").textContent = `1 元 = ${d.rate.tst_per_cny} TST`;
+  $("#headBadge").textContent = d.online ? `链高 #${d.head}` : "链未连接";
+  if (d.scope === "anon") {
+    /* 匿名不给账：显示 0 会被误读成"平台没有消耗" */
+    $("#kGas").textContent = "—";
+    $("#kGasSub").textContent = "登录后可见";
+    $("#feeNum").textContent = "—";
+    $("#kFeeEth").textContent = "登录后可见";
+  } else {
+    countTo($("#kGas"), d.totals.gas, (v) => Math.round(v).toLocaleString("en-US"));
+    $("#kGasSub").textContent = `${d.totals.tx_count} 笔交易`;
+    countTo($("#feeNum"), Number(d.totals.fee_tst),
+      (v) => v.toLocaleString("en-US", { maximumFractionDigits: 4 }));
+    $("#kFeeEth").textContent = `${d.totals.fee_eth} ETH · ${d.totals.fee_cny} 元`;
+  }
+  $("#kTime").textContent = fmtTime(App.chainNow());
+  $("#kHead").textContent = d.online ? `已索引到 #${d.head}` : "先启动本地链";
+  $("#statements").innerHTML = d.statements.map((s) => `<li>${esc(s)}</li>`).join("");
+}
+
+function renderAccounts(list) {
+  $("#tblAccts tbody").innerHTML = list.map((a) => {
+    const bal = Number(a.balance_tst);
+    return `<tr>
+      <td style="padding-left:16px"><b>${esc(a.name)}</b><div class="hint mono" style="font-size:11px">${a.address.slice(0, 10)}…</div></td>
+      <td><span class="badge gray">${esc(a.role === "tenderer" ? "招标方" : a.role === "bidder" ? "投标方" : "监管方")}</span></td>
+      <td class="num money">${Number(a.recharged_yuan) || 0}</td>
+      <td class="num money">${a.spent_tst}</td>
+      <td class="num money ${bal < 0 ? "neg" : ""}">${a.balance_tst}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="5" class="center muted" style="padding:24px">还没有账户</td></tr>`;
+}
+
+function renderCats(list) {
+  const max = Math.max(1, ...list.map((c) => c.gas));
+  $("#tblCats tbody").innerHTML = list.map((c) => `
+    <tr>
+      <td style="padding-left:16px">${esc(c.label)}</td>
+      <td class="num">${c.tx}</td>
+      <td class="num money">${c.gas.toLocaleString("en-US")}</td>
+      <td class="num money">${c.fee_tst}</td>
+      <td><div class="catbar"><i style="width:${Math.round((c.gas / max) * 100)}%"></i></div></td>
+    </tr>`).join("") || `<tr><td colspan="5" class="center muted" style="padding:24px">还没有链上交易</td></tr>`;
+}
+
+function renderRecent(list) {
+  $("#tblRecent tbody").innerHTML = list.map((t) => `
+    <tr>
+      <td style="padding-left:16px" class="mono">#${t.block}</td>
+      <td>${esc(t.category_label)}</td>
+      <td class="mono" title="${t.from}">${t.from.slice(0, 6)}…${t.from.slice(-4)}</td>
+      <td class="num money">${t.gas.toLocaleString("en-US")}</td>
+      <td class="num money">${t.fee_tst}</td>
+      <td>${App.txLink(t.hash)}</td>
+    </tr>`).join("") || `<tr><td colspan="6" class="center muted" style="padding:24px">还没有链上交易</td></tr>`;
+}
+
+async function load() {
+  try {
+    const d = await App.api("/api/billing/overview?limit=20");
+    renderMode(d);
+    renderScope(d);
+    if (d.scope === "anon") {
+      lockTables("登录后查看自己的计费余额与逐笔明细；监管方登录后可看全平台");
+    } else {
+      renderAccounts(d.accounts);
+      renderCats(d.categories);
+      renderRecent(d.recent);
+    }
+  } catch (e) {
+    App.toast(e.message, "err");
+  }
+}
+
+function setupRecharge() {
+  session = readSession();
+  const ok = session && session.token;
+  $("#inpYuan").disabled = !ok;
+  $("#btnRecharge").disabled = !ok;
+  $("#loginHint").style.display = ok ? "none" : "";
+  if (ok) {
+    $("#rechargeWho").innerHTML = `当前账户：<b>${esc(session.account.name)}</b> · 只能给自己充值`;
+  }
+}
+
+$("#btnRecharge").addEventListener("click", async () => {
+  const yuan = Number($("#inpYuan").value);
+  if (!(yuan > 0)) { App.toast("先填一个大于 0 的金额", "err"); return; }
+  try {
+    await App.busy($("#btnRecharge"), async () => {
+      const res = await fetch("/api/billing/recharge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.token },
+        body: JSON.stringify({ yuan }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "充值失败");
+      App.toast(`已充值 ${data.tokens} TST，余额 ${data.balance_tst}`);
+      $("#inpYuan").value = "";
+    });
+    await load();
+  } catch (e) {
+    App.toast(e.message, "err");
+  }
+});
+
+$("#btnRefresh").addEventListener("click", load);
+
+/* ---------- 图表：gas 分类环形图 + 逐笔 gas 趋势图 ----------
+   全部原生 SVG 手写生成，不引任何图表库 / CDN / 外链字体；
+   颜色取自 app.css 的变量语义（品牌蓝为主，其余为克制的青/绿/琥珀/石板灰）。
+   数据只来自 /api/billing/overview 与 /api/billing/ledger，没有硬编码数值。 */
+
+/* 类别配色：优先复用 app.css 的语义变量（品牌蓝 / 成功绿 / 警示琥珀 / 危险红 / 正文灰），
+   只有「投标与开标」用了一个没有对应变量的深青，保证 7 类都分得开又不花。
+   颜色写在 style 里而不是 SVG 属性上，var() 在所有浏览器都成立。 */
+const CAT_COLOR = {
+  factory: "var(--brand)",
+  tender: "#0e7490",
+  deploy: "var(--ok)",
+  escrow: "var(--warn)",
+  multisig: "#57534e",
+  registry: "var(--mut)",
+  transfer: "var(--danger)",
+  dispute: "#0e7490",
+  other: "var(--faint)",
+};
+const catColor = (key) => CAT_COLOR[key] || "var(--faint)";
+/* 趋势图纵轴的压缩指数：1 = 线性，越小越能把小交易抬起来。
+   取 0.5（平方根）是折中值——十几万 gas 的小交易能从 2px 抬到三十几 px，
+   而 300 多万 gas 的大交易仍然明显更高，先后顺序一眼能看出来。
+   再往下压（≤0.3）所有柱子会挤成差不多高，反而失去比较意义。 */
+const Y_POW = 0.5;
+const num = (v) => Number(v || 0).toLocaleString("en-US");
+const gasShort = (v) => {
+  const n = Number(v || 0);
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+  if (n >= 1e3) return Math.round(n / 1e3) + "k";
+  return String(n);
+};
+const EMPTY_HTML = (extra = "", text = "暂无数据") =>
+  `<div class="empty" style="${extra}">${text}</div>`;
+
+/* 当前视角由接口返回的 scope 决定：anon / self / all。
+   图表拿不到数据时，按视角给不同提示——匿名看到的是"登录后可见"，
+   而不是容易误解的"暂无数据"。 */
+let curScope = "anon";
+const emptyText = (what) =>
+  curScope === "anon" ? `登录后查看${what}：计费明细只对本人与监管开放` : "暂无数据";
+
+let donutSig = "";
+function renderDonut(cats) {
+  const wrap = $("#donutWrap");
+  const leg = $("#donutLegend");
+  const list = (cats || []).filter((c) => Number(c.gas) > 0);
+  const total = list.reduce((s, c) => s + Number(c.gas), 0);
+  const sig = list.map((c) => `${c.key}:${c.gas}`).join("|") + `#${total}`;
+  if (sig === donutSig && wrap.querySelector("svg.donut")) return;
+  donutSig = sig;
+  if (!list.length || !total) {
+    wrap.innerHTML = EMPTY_HTML("flex:1 1 100%", emptyText("gas 构成"));
+    leg.innerHTML = "";
+    return;
+  }
+  const R = 54, SW = 22, C = 2 * Math.PI * R;
+  const gap = list.length > 1 ? 2.5 : 0;
+  let acc = 0;
+  const segs = list.map((c) => {
+    const frac = Number(c.gas) / total;
+    const len = Math.max(0.8, frac * C - gap);
+    const el = `<circle cx="75" cy="75" r="${R}" fill="none" style="stroke:${catColor(c.key)}"
+      stroke-width="${SW}" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}"
+      stroke-dashoffset="${(-acc).toFixed(2)}" transform="rotate(-90 75 75)"></circle>`;
+    acc += frac * C;
+    return el;
+  }).join("");
+  const text = num(total);
+  const fs = text.length > 9 ? 11.5 : text.length > 7 ? 13 : 15;
+  wrap.innerHTML = `<svg class="donut" width="150" height="150" viewBox="0 0 150 150"
+      role="img" aria-label="按业务类别的 gas 消耗占比">
+      <circle cx="75" cy="75" r="${R}" fill="none" stroke-width="${SW}" style="stroke:var(--brand-soft)"></circle>
+      ${segs}
+      <text x="75" y="71" text-anchor="middle"
+        style="fill:var(--fg);font-family:var(--mono);font-weight:600;font-size:${fs}px">${text}</text>
+      <text x="75" y="87" text-anchor="middle" style="fill:var(--faint);font-size:10.5px">累计 gas</text>
+    </svg>`;
+  leg.innerHTML = list
+    .map((c) => {
+      const pct = ((Number(c.gas) / total) * 100).toFixed(1);
+      return `<div class="row" title="${esc(c.label)} · ${num(c.gas)} gas · ${c.tx} 笔 · ${c.fee_tst} TST">
+        <i class="sw" style="background:${catColor(c.key)}"></i>
+        <span class="nm">${esc(c.label)}</span>
+        <span class="pc">${pct}%</span>
+      </div>`;
+    })
+    .join("");
+}
+
+let tipEl = null;
+function showTip(rect, x, y) {
+  if (!tipEl) {
+    tipEl = document.createElement("div");
+    tipEl.className = "chart-tip";
+    document.body.appendChild(tipEl);
+  }
+  tipEl.innerHTML = `<div class="t">${esc(rect.dataset.label)}</div>
+    <div class="l"><span>gas</span><b>${num(rect.dataset.gas)}</b></div>
+    <div class="l"><span>TST</span><b>${esc(rect.dataset.tst)}</b></div>
+    <div class="l"><span>交易</span><b>${esc(rect.dataset.hash.slice(0, 10))}</b></div>`;
+  tipEl.style.display = "block";
+  const w = tipEl.offsetWidth || 170;
+  const left = x + 14 + w > window.innerWidth - 8 ? x - w - 14 : x + 14;
+  tipEl.style.left = Math.max(8, left) + "px";
+  tipEl.style.top = Math.min(y + 16, window.innerHeight - tipEl.offsetHeight - 8) + "px";
+}
+function hideTip() {
+  if (tipEl) tipEl.style.display = "none";
+  lastHover = { hash: "", x: 0, y: 0 };
+}
+/* 记住指针停在哪一根柱子上：每 8 秒重绘一次，重绘后要能把提示框接着显示，
+   否则指针不动的话提示就再也不回来了。 */
+let lastHover = { hash: "", x: 0, y: 0 };
+
+let lastTrend = { items: [], total: 0 };
+
+/* 图下说明：图只取最近 50 笔，明细表是它自己那次请求的条数（页面默认 20），
+   两个窗口不同，所以把两边的笔数都写出来，并说明哪一段是逐条对应的。
+   表格渲染在另一个请求里，可能比图表晚到，因此这里按调用时的实际行数重算。 */
+function updateTrendNote() {
+  const el = $("#trendNote");
+  const { items, total } = lastTrend;
+  if (!items.length) { el.textContent = ""; return; }
+  const shown = items.length;
+  const tableRows = Array.from(document.querySelectorAll("#tblRecent tbody tr"))
+    .filter((tr) => tr.children.length >= 6).length;
+  const scope = total > shown ? `共 ${total} 笔，图上为最近 ${shown} 笔` : `共 ${shown} 笔`;
+  const parity = tableRows
+    ? `；下方明细表 ${tableRows} 笔，最右 ${Math.min(tableRows, shown)} 根柱子与它逐条对应（表内从上到下＝图上从右到左）`
+    : "";
+  const svg = $("#trendWrap svg.trend");
+  const scrollable = !!svg && svg.getBoundingClientRect().width > $("#trendWrap").clientWidth + 1;
+  el.textContent = `${scope}（按区块从早到晚）${parity}。柱高为 gasUsed（纵轴按 √ 压缩，小交易才看得见；左侧刻度标的是真实 gas），颜色对应业务类别`
+    + (scrollable ? "；图较宽，可左右拖动查看" : "");
+}
+
+let trendSig = "";
+function renderTrend(items, totalCount) {
+  const wrap = $("#trendWrap");
+  const note = $("#trendNote");
+  const keepHash = lastHover.hash;  // 重绘前记下指针停在哪一列
+  const sig = items.map((t) => `${t.hash}:${t.gas}`).join("|");
+  if (sig === trendSig && wrap.querySelector("svg.trend")) { updateTrendNote(); return; }
+  trendSig = sig;
+  if (!items.length) {
+    wrap.innerHTML = EMPTY_HTML("margin:12px", emptyText("逐笔趋势"));
+    note.textContent = "";
+    hideTip();  // 数据被清空时，残留的提示框要收掉
+    return;
+  }
+  const padL = 46, padR = 12, padT = 12, padB = 26, H = 200;
+  const bw = 13, step = bw + 5;
+  const plotH = H - padT - padB;
+  const W = padL + items.length * step + padR;
+  const maxGas = Math.max(...items.map((t) => Number(t.gas) || 0), 1);
+  const baseY = padT + plotH;
+  /* 柱高 ∝ gas^Y_POW，而不是 gas 本身：小交易不再被压成 1~2px 的细线。 */
+  const barH = (g) => {
+    const r = Math.min(1, Math.max(0, (Number(g) || 0) / maxGas));
+    return Math.max(3, Math.pow(r, Y_POW) * plotH);
+  };
+  /* 刻度线取"好看的整数 gas"（1M / 2M / 3M 这种），位置由同一个映射反算，
+     所以上密下疏——非线性轴本该如此，标签仍是真实 gasUsed，不会误导。 */
+  const niceStep = (x) => {
+    const p10 = Math.pow(10, Math.floor(Math.log10(x)));
+    const n = x / p10;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p10;
+  };
+  const yOf = (g) => baseY - Math.pow(Math.min(1, Math.max(0, g / maxGas)), Y_POW) * plotH;
+  const gStep = niceStep(Math.max(1, maxGas / 4)) || maxGas;
+  const ticks = [0];
+  for (let v = gStep; v <= maxGas * 0.98; v += gStep) ticks.push(v);
+
+  const grid = ticks
+    .map((v) => {
+      const y = yOf(v).toFixed(1);
+      const dash = v === 0 ? "" : ' stroke-dasharray="3 3"';
+      const color = v === 0 ? "var(--line-strong)" : "var(--line)";
+      return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" style="stroke:${color}"${dash}></line>
+        <text x="${padL - 8}" y="${Number(y) + 3.5}" text-anchor="end"
+          style="fill:var(--mut);font-size:10px">${gasShort(v)}</text>`;
+    })
+    .join("");
+
+  const every = Math.ceil(items.length / 8);
+  const bars = items
+    .map((t, i) => {
+      const x = padL + i * step;
+      const h = barH(t.gas);
+      const label =
+        i % every === 0 || i === items.length - 1
+          ? `<text x="${(x + bw / 2).toFixed(1)}" y="${baseY + 15}" text-anchor="middle"
+              style="fill:var(--faint);font-size:10px">#${t.block}</text>`
+          : "";
+      /* 细柱只有 2px 高，鼠标根本点不中；每根柱子背后垫一个全高透明命中区，
+         悬停判定按列算，提示框才好用。 */
+      return `<rect class="bar" x="${x}" y="${(baseY - h).toFixed(1)}" width="${bw}" height="${h.toFixed(1)}"
+        rx="2" style="fill:${catColor(t.category)};animation-delay:${Math.min(i, 20) * 18}ms"></rect>
+        <rect class="hit" x="${x}" y="${padT}" width="${bw}" height="${plotH}" fill="transparent" pointer-events="all"
+        data-label="${esc(t.category_label)}" data-gas="${t.gas}"
+        data-tst="${esc(t.fee_tst)}" data-hash="${esc(t.hash)}"></rect>${label}`;
+    })
+    .join("");
+
+  wrap.innerHTML = `<svg class="trend" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"
+      role="img" aria-label="逐笔交易 gas 柱状图">${grid}${bars}</svg>`;
+
+  if (keepHash) {
+    const again = wrap.querySelector(`rect.hit[data-hash="${keepHash}"]`);
+    const box = wrap.getBoundingClientRect();
+    const inside = lastHover.x >= box.left && lastHover.x <= box.right
+      && lastHover.y >= box.top && lastHover.y <= box.bottom;
+    if (again && inside) showTip(again, lastHover.x, lastHover.y);
+    else hideTip();
+  }
+
+  const shown = items.length;
+  lastTrend = { items, total: totalCount };
+  updateTrendNote();
+}
+
+$("#trendWrap").addEventListener("mousemove", (e) => {
+  const box = e.target.closest ? e.target.closest("rect[data-gas]") : null;
+  if (!box) { hideTip(); return; }
+  lastHover = { hash: box.dataset.hash, x: e.clientX, y: e.clientY };
+  showTip(box, e.clientX, e.clientY);
+});
+$("#trendWrap").addEventListener("mouseleave", hideTip);
+$("#trendWrap").addEventListener("scroll", hideTip, { passive: true });
+window.addEventListener("scroll", hideTip, { passive: true });
+
+async function loadCharts() {
+  try {
+    const [ov, lg] = await Promise.all([
+      App.api("/api/billing/overview?limit=20"),
+      App.api("/api/billing/ledger?limit=50"),
+    ]);
+    curScope = ov.scope || curScope;
+    renderDonut(ov.categories || []);
+    /* ledger 是「新的在前」，翻转成从早到晚，柱子才是一条趋势线 */
+    renderTrend((lg.items || []).slice().reverse(), Number(lg.count) || 0);
+    /* 明细表由页面原有的 load() 负责，可能晚一点到，补算一次图下说明 */
+    setTimeout(updateTrendNote, 800);
+  } catch (e) {
+    $("#donutWrap").innerHTML = EMPTY_HTML("flex:1 1 100%", emptyText("gas 构成"));
+    $("#donutLegend").innerHTML = "";
+    $("#trendWrap").innerHTML = EMPTY_HTML("margin:12px", emptyText("逐笔趋势"));
+    $("#trendNote").textContent = "";
+  }
+}
+
+$("#btnRefresh").addEventListener("click", loadCharts);
+
+App.init("billing", async () => {
+  setupRecharge();
+  await load();
+  /* 图表必须在票据就位之后再画：App.init 是异步的，
+     以前 loadCharts() 写在它外面，首屏那次请求不带票，
+     收窄权限后会拿到"未登录"的空数据，图表就空着等下一轮刷新。 */
+  await loadCharts();
+});
+setInterval(load, 8000);
+setInterval(loadCharts, 8000);
+</script>
+</body>
+</html>

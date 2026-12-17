@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>链浏览 · 链上招投标</title>
+<link rel="stylesheet" href="/static/app.css?v=7">
+<style>
+  .acct { padding: 12px 16px; border-bottom: 1px solid var(--line); cursor: default; }
+  .acct:last-child { border-bottom: 0; }
+  .acct .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .acct .nm { font-weight: 600; font-size: 14px; }
+  .acct .ad { font-family: var(--mono); font-size: 12px; color: var(--faint); margin: 4px 0 8px; }
+  .acct .sum { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .acct .bal { font-family: var(--mono); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .acct .bal small { font-family: inherit; font-size: 11px; color: var(--faint); font-weight: 500; margin-left: 4px; }
+  .acct .nz { font-size: 12px; color: var(--faint); }
+  .blocks tbody tr { cursor: pointer; }
+  .blocks tbody tr.sel { background: var(--brand-soft); }
+  .blocks tbody tr.sel td { color: var(--brand-ink); }
+  .mono.mini { font-size: 12px; }
+  .empty-block { padding: 28px 16px; text-align: center; color: var(--faint); font-size: 12px; }
+  .table th.first { padding-left:16px; }
+  .table th.w-88 { width:88px; }
+  .table th.w-152 { width:152px; }
+  .table th.w-72 { width:72px; }
+  .loading-cell { padding:28px; }
+</style>
+</head>
+<body>
+<div id="topbar" class="topbar"></div>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <h1>链浏览</h1>
+      <p class="sub">这里是链本身，不是索引投影 · 账户余额、出块、交易都直读 anvil，点一条交易看解码后的调用</p>
+    </div>
+    <div class="btn-row">
+      <span class="badge gray" id="chainBadge">chainId —</span>
+      <a class="btn" href="/docs" target="_blank">接口文档</a>
+      <button class="btn" id="btnRefresh">刷新</button>
+    </div>
+  </div>
+
+  <div class="kpis stagger">
+    <div class="kpi"><div class="k">最新区块</div><div class="v" id="kHead">—</div><div class="s" id="kHeadSub">—</div></div>
+    <div class="kpi"><div class="k">总块数</div><div class="v" id="kCount">—<small>块</small></div><div class="s">从创世块算起</div></div>
+    <div class="kpi"><div class="k">链上时间</div><div class="v compact" id="kTime">—</div><div class="s" id="kOffset">—</div></div>
+    <div class="kpi"><div class="k">账户余额合计</div><div class="v" id="kSum">—<small>ETH</small></div><div class="s" id="kSumSub">—</div></div>
+    <div class="kpi"><div class="k">基础费率</div><div class="v" id="kGas">—<small>gwei</small></div><div class="s">anvil 默认不拥堵</div></div>
+  </div>
+
+  <div class="grid2">
+    <section class="card flush">
+      <div class="card-head bar">
+        <h2>演示账户</h2>
+        <span class="hint">余额直读 eth_getBalance</span>
+      </div>
+      <div id="accts"><div class="empty-block">正在读取…</div></div>
+    </section>
+
+    <section class="stack">
+      <div class="card sheet">
+        <div class="card-head plain">
+          <h2>最近出块</h2>
+          <span class="hint">每 3 秒自动刷新 · 点一行看该块的交易</span>
+        </div>
+        <div class="table-wrap">
+          <table class="table blocks" id="tblBlocks">
+            <thead>
+              <tr>
+                <th class="first w-88">高度</th>
+                <th class="w-152">时间</th>
+                <th class="num w-72">交易</th>
+                <th class="w-152">gas 使用</th>
+                <th>区块哈希</th>
+              </tr>
+            </thead>
+            <tbody><tr><td colspan="5" class="center muted loading-cell">正在读取…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card sheet" id="blockCard" style="display:none">
+        <div class="card-head plain">
+          <h2 id="blockTitle">区块</h2>
+          <span class="hint mono" id="blockHash"></span>
+        </div>
+        <div class="table-wrap">
+          <table class="table" id="tblTxs">
+            <thead>
+              <tr>
+                <th class="first">交易哈希</th>
+                <th>发送方</th>
+                <th>接收方</th>
+                <th class="num">金额</th>
+                <th class="num">输入</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script src="/static/common.js?v=6"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = App.esc;
+let selected = null;
+let lastHead = -1;
+
+function shortAddr(a) {
+  if (!a) return "";
+  return a.slice(0, 6) + "…" + a.slice(-4);
+}
+
+function fmtSec(ts) {
+  const d = new Date(Number(ts) * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+function renderKpi(d) {
+  $("#chainBadge").textContent = `chainId ${d.chain_id}`;
+  $("#kHead").textContent = `#${d.head}`;
+  $("#kHeadSub").textContent = d.head > 0 ? "刚出块" : "还没有交易";
+  $("#kCount").innerHTML = `${d.block_count}<small>块</small>`;
+  $("#kTime").textContent = fmtSec(d.chain_time);
+  const drift = Math.round(d.chain_time - Date.now() / 1000);
+  $("#kOffset").textContent =
+    Math.abs(drift) < 5 ? "与系统时间一致"
+      : drift > 0 ? `比系统时间快 ${Math.round(drift / 60)} 分钟（演示时钟拨过）`
+      : `比系统时间慢 ${Math.round(-drift / 60)} 分钟`;
+  const sum = d.accounts.reduce((s, a) => s + Number(a.balance_eth), 0);
+  $("#kSum").innerHTML = `${sum.toLocaleString("en-US", { maximumFractionDigits: 2 })}<small>ETH</small>`;
+  $("#kSumSub").textContent = `${d.accounts.length} 个演示账户`;
+  $("#kGas").innerHTML = `${d.gas_price_gwei}<small>gwei</small>`;
+}
+
+function renderAccounts(list) {
+  $("#accts").innerHTML = list.map((a) => `
+    <div class="acct">
+      <div class="top">
+        <span class="nm">${esc(a.name)}</span>
+        <span class="badge ${a.role_class}">${esc(a.role_label)}</span>
+      </div>
+      <div class="ad" title="${a.address}">${a.address}</div>
+      <div class="sum">
+        <span class="bal">${Number(a.balance_eth).toLocaleString("en-US", { maximumFractionDigits: 4 })}<small>ETH</small></span>
+        <span class="nz">nonce ${a.nonce}</span>
+      </div>
+    </div>`).join("");
+}
+
+function renderBlocks(rows) {
+  if (!rows.length) {
+    $("#tblBlocks tbody").innerHTML =
+      '<tr><td colspan="5" class="center muted" style="padding:30px">链上还没有区块</td></tr>';
+    return;
+  }
+  $("#tblBlocks tbody").innerHTML = rows.map((b) => {
+    const pct = b.gas_limit ? Math.round((b.gas_used / b.gas_limit) * 100) : 0;
+    const cls = selected === b.number ? "sel" : "";
+    return `<tr data-n="${b.number}" class="${cls}">
+      <td style="padding-left:16px"><b>#${b.number}</b></td>
+      <td class="muted">${fmtSec(b.timestamp)}</td>
+      <td class="num">${b.tx_count ? `<b>${b.tx_count}</b>` : '<span class="muted">0</span>'}</td>
+      <td>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="mono mini" style="color:var(--mut)">${b.gas_used.toLocaleString()}</span>
+          <span class="muted" style="font-size:11px">${pct}%</span>
+        </div>
+      </td>
+      <td class="mono mini muted" title="${b.hash}">${b.hash.slice(0, 18)}…</td>
+    </tr>`;
+  }).join("");
+  document.querySelectorAll("#tblBlocks tbody tr").forEach((tr) => {
+    tr.addEventListener("click", () => selectBlock(Number(tr.dataset.n)));
+  });
+}
+
+async function selectBlock(n) {
+  if (selected === n) { closeBlock(); return; }
+  selected = n;
+  document.querySelectorAll("#tblBlocks tbody tr").forEach((tr) =>
+    tr.classList.toggle("sel", Number(tr.dataset.n) === n));
+  await loadBlock(n);
+}
+
+function closeBlock() {
+  selected = null;
+  $("#blockCard").style.display = "none";
+  document.querySelectorAll("#tblBlocks tbody tr").forEach((tr) => tr.classList.remove("sel"));
+}
+
+async function loadBlock(n) {
+  try {
+    const b = await App.api(`/api/chain/block/${n}`);
+    $("#blockTitle").textContent = `区块 #${b.number}`;
+    $("#blockHash").textContent = `${b.hash.slice(0, 22)}…`;
+    const body = b.transactions.map((t) => `
+      <tr>
+        <td style="padding-left:16px">${App.txLink(t.hash)}</td>
+        <td>${t.from_name ? `<b>${esc(t.from_name)}</b>` : `<span class="mono mini">${shortAddr(t.from)}</span>`}</td>
+        <td>${t.is_create ? '<span class="badge gray">新建合约</span>'
+              : t.to_name ? `<b>${esc(t.to_name)}</b>`
+              : `<span class="mono mini">${shortAddr(t.to)}</span>`}</td>
+        <td class="num">${Number(t.value_eth) ? Number(t.value_eth).toLocaleString("en-US", { maximumFractionDigits: 3 }) + " ETH" : '<span class="muted">—</span>'}</td>
+        <td class="num muted">${t.input_bytes} B</td>
+      </tr>`).join("");
+    $("#tblTxs tbody").innerHTML = body ||
+      `<tr><td colspan="5" class="center muted" style="padding:26px">这个块里没有交易（anvil 空块）</td></tr>`;
+    $("#blockCard").style.display = "";
+  } catch (e) {
+    App.toast(e.message, "err");
+  }
+}
+
+async function load() {
+  try {
+    const d = await App.api("/api/chain/overview?blocks=15");
+    renderKpi(d);
+    renderAccounts(d.accounts);
+    renderBlocks(d.blocks);
+    if (selected !== null && d.head !== lastHead) loadBlock(selected);
+    lastHead = d.head;
+  } catch (e) {
+    $("#accts").innerHTML = `<div class="empty-block">${esc(e.message)}</div>`;
+    $("#tblBlocks tbody").innerHTML =
+      `<tr><td colspan="5" class="center muted" style="padding:30px">${esc(e.message)}</td></tr>`;
+  }
+}
+
+App.init("chain", async () => {
+  await load();
+  const want = new URLSearchParams(location.search).get("block");
+  if (want !== null && want !== "") await selectBlock(Number(want));
+});
+$("#btnRefresh").addEventListener("click", load);
+setInterval(load, 3000);
+</script>
+</body>
+</html>

@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>多签委员会 · 链上招投标</title>
+<link rel="stylesheet" href="/static/app.css?v=7">
+</head>
+<body>
+<div id="topbar" class="topbar"></div>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <h1>多签委员会</h1>
+      <p class="sub">资质审核、撤销批准、争议裁决都走同一份 2/3 提案：一个人提不动，两个人确认才能执行</p>
+    </div>
+    <button class="btn" id="btnRefresh">刷新</button>
+  </div>
+
+  <div id="who" class="card spaced-b">
+    <div class="card-head">
+      <h2>委员与阈值</h2>
+      <span class="hint" id="msAddr"></span>
+    </div>
+    <div id="owners" class="metas flat"></div>
+    <div class="tip mt" id="myPower"></div>
+  </div>
+
+  <div class="grid2">
+    <section class="card">
+      <div class="card-head">
+        <h2>待审核资质</h2>
+        <span class="hint" id="pendingHint"></span>
+      </div>
+      <div id="pending" class="stack"><div class="empty">读取中…</div></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>撤销申请</h2>
+        <span class="hint">揭示期撤销需监管批准</span>
+      </div>
+      <div id="cancels" class="stack"><div class="empty">读取中…</div></div>
+    </section>
+  </div>
+
+  <section class="card spaced-t">
+    <div class="card-head">
+      <h2>提案记录</h2>
+      <span class="hint" id="propHint"></span>
+    </div>
+    <div id="props" class="stack"><div class="empty">读取中…</div></div>
+  </section>
+
+  <p class="tip mt">
+    说明：单点管理员换成 3 人委员会后，「谁批的、批的什么、什么时候批的」都在链上留痕。
+    提案内容在提交时就被编码成对目标合约的调用，执行时原样转发，委员会改不了内容。
+  </p>
+</main>
+
+<script src="/static/common.js?v=6"></script>
+<script>
+let data = null;
+let amOwner = false;
+
+function ownerRow(o) {
+  return `<div class="m"><span>${App.esc(o.name)}</span><b class="mono">${App.short(o.address)}</b></div>`;
+}
+
+function pendingHTML(p) {
+  const mine = amOwner
+    ? `<div class="actions" style="margin-top:8px">
+         <button class="btn primary sm" data-act="approve" data-addr="${p.address}">提案批准</button>
+         <button class="btn danger sm" data-act="reject" data-addr="${p.address}">驳回…</button>
+       </div>`
+    : `<div class="tip mt">等委员处理</div>`;
+  return `<article class="card" style="background:transparent;border-color:var(--line)">
+    <div class="proj-title">${App.esc(p.name)}</div>
+    <div class="metas" style="border:none;padding:8px 0 0">
+      <div class="m"><span>地址</span><b class="mono">${App.short(p.address)}</b></div>
+      <div class="m"><span>资质等级</span><b>${p.level} 级</b></div>
+      <div class="m"><span>申请时间</span><b>${App.fmtFull(p.applied_at)}</b></div>
+    </div>
+    <div class="tip mono" style="margin-top:6px">执照哈希 ${p.license_hash || '—'}</div>
+    ${mine}
+  </article>`;
+}
+
+function cancelHTML(c) {
+  const mine = amOwner
+    ? `<div class="actions" style="margin-top:8px">
+         <button class="btn primary sm" data-act="cancel_approve" data-addr="${c.tender}">提案批准撤销</button>
+         <button class="btn ghost sm" data-act="cancel_reject" data-addr="${c.tender}">提案驳回</button>
+       </div>`
+    : `<div class="tip mt">等委员处理</div>`;
+  return `<article class="card" style="background:transparent;border-color:var(--line)">
+    <div class="proj-title">${App.esc(c.title || '未命名项目')}</div>
+    <div class="metas" style="border:none;padding:8px 0 0">
+      <div class="m"><span>项目地址</span><b class="mono">${App.short(c.tender)}</b></div>
+      <div class="m"><span>已缴补偿金</span><b>${App.fmtEth(c.compensation_eth)} ETH</b></div>
+    </div>
+    <div class="tip mt">批准后：保证金全额退还，每个已揭示的投标人另得一份等额补偿。</div>
+    ${mine}
+  </article>`;
+}
+
+function propHTML(p) {
+  const canAct = amOwner && !p.executed;
+  const btn = (act, cls, text) =>
+    `<button class="btn ${cls} sm" data-act="${act}" data-id="${p.id}">${text}</button>`;
+  const out = [];
+  if (canAct) {
+    out.push(btn('confirm', 'ghost', '确认'));
+    if (p.ready) out.push(btn('execute', 'primary', '执行'));
+  }
+  const dot = p.executed
+    ? `<span class="badge green">已执行</span>`
+    : p.ready
+    ? `<span class="badge amber">可执行</span>`
+    : `<span class="badge gray">${p.confirmations}/${p.threshold} 已确认</span>`;
+  return `<article class="card" style="background:transparent;border-color:var(--line)">
+    <div class="proj-head">
+      <div>
+        <div class="proj-title">#${p.id} ${App.esc(p.note || '（无说明）')}</div>
+        <div class="proj-sub">提案人 ${App.esc(p.proposer_name)} · ${App.fmtFull(p.created_at)} · 目标 ${App.short(p.target)}</div>
+      </div>
+      ${dot}
+    </div>
+    <div class="tip" style="margin-top:6px">已确认：${p.signers.map((s) => App.esc(s.name)).join('、') || '—'}</div>
+    <div class="txline">${p.created_tx ? '提案交易 ' + App.txLink(p.created_tx) : ''}${p.executed_tx ? ' · 执行交易 ' + App.txLink(p.executed_tx) : ''}</div>
+    ${out.length ? `<div class="actions" style="margin-top:8px">${out.join('')}</div>` : ''}
+  </article>`;
+}
+
+async function load() {
+  try {
+    data = await App.api('/api/multisig');
+  } catch (e) {
+    document.getElementById('props').innerHTML = `<div class="empty">${App.esc(e.message)}</div>`;
+    return;
+  }
+  const me = App.account ? App.account.address.toLowerCase() : '';
+  amOwner = (data.owners || []).some((o) => o.address.toLowerCase() === me);
+  document.getElementById('msAddr').textContent = data.address || '未部署';
+  document.getElementById('owners').innerHTML =
+    (data.owners || []).map(ownerRow).join('') +
+    `<div class="m"><span>通过阈值</span><b>${data.threshold ?? '—'} / ${(data.owners || []).length}</b></div>`;
+  document.getElementById('myPower').textContent = !App.session
+    ? '你现在是访客，只能看不能提案。用「监管委员」账户登录后才能提案与确认。'
+    : amOwner
+    ? '你是多签委员：可以提案、确认（一人一票），票数够了任何人都能点执行。'
+    : '当前登录的账户不是多签委员，只能查看。多签动作要用「监管委员」账户登录。';
+
+  const pend = data.pending_licenses || [];
+  document.getElementById('pendingHint').textContent = `${pend.length} 家待审`;
+  document.getElementById('pending').innerHTML = pend.length
+    ? pend.map(pendingHTML).join('')
+    : `<div class="empty">没有待审核的资质申请。</div>`;
+
+  const cans = data.cancel_requests || [];
+  document.getElementById('cancels').innerHTML = cans.length
+    ? cans.map(cancelHTML).join('')
+    : `<div class="empty">没有待批的撤销申请。</div>`;
+
+  const props = data.proposals || [];
+  document.getElementById('propHint').textContent = `${props.length} 份`;
+  document.getElementById('props').innerHTML = props.length
+    ? props.map(propHTML).join('')
+    : `<div class="empty">还没有提案。上面批准一家资质试试。</div>`;
+}
+
+async function propose(body, btn) {
+  await App.busy(btn, async () => {
+    try {
+      const r = await App.api('/api/tx/multisig/propose', { method: 'POST', body });
+      App.toast(`提案 #${r.proposal_id} 已上链（你已投一票），等另一位委员确认`, 'ok', 7000);
+      await load();
+    } catch (e) {
+      App.toast(e.message + (e.code ? `（${e.code}）` : ''), 'err', 8000);
+    }
+  });
+}
+
+document.getElementById('pending').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn) return;
+  const addr = btn.dataset.addr;
+  const act = btn.dataset.act;
+  if (act === 'approve') {
+    return propose({ action: 'license_approve', bidder: addr }, btn);
+  }
+  const reason = prompt('驳回理由（会写进提案备注，链上留痕）', '材料不清晰');
+  if (!reason) return;
+  return propose({ action: 'license_reject', bidder: addr, reason }, btn);
+});
+
+document.getElementById('cancels').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn) return;
+  const body =
+    btn.dataset.act === 'cancel_approve'
+      ? { action: 'cancel_approve', tender: btn.dataset.addr }
+      : { action: 'cancel_reject', tender: btn.dataset.addr };
+  if (!confirm(btn.dataset.act === 'cancel_approve'
+    ? '批准撤销会退所有保证金并发补偿金，确认提案？'
+    : '驳回撤销会把补偿金退回招标方，确认提案？')) return;
+  return propose(body, btn);
+});
+
+document.getElementById('props').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn) return;
+  const id = Number(btn.dataset.id);
+  await App.busy(btn, async () => {
+    try {
+      if (btn.dataset.act === 'confirm') {
+        const r = await App.api('/api/tx/multisig/confirm', { method: 'POST', body: { id } });
+        App.toast(`已确认 #${id}（${r.confirmations}/${r.threshold}）${r.ready ? '，现在可以执行' : ''}`, 'ok', 6000);
+      } else {
+        await App.api('/api/tx/multisig/execute', { method: 'POST', body: { id } });
+        App.toast(`提案 #${id} 已执行`, 'ok', 6000);
+      }
+      await load();
+    } catch (e) {
+      App.toast(e.message + (e.code ? `（${e.code}）` : ''), 'err', 8000);
+    }
+  });
+});
+
+document.getElementById('btnRefresh').onclick = () => load();
+
+App.init('multisig', async () => {
+  App.setRefresh(load);
+  await load();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>交易详情 · 链上招投标</title>
+<link rel="stylesheet" href="/static/app.css?v=7">
+</head>
+<body>
+<div id="topbar" class="topbar"></div>
+
+<main class="wrap narrow">
+  <div class="page-head">
+    <div>
+      <h1 id="title">交易详情</h1>
+      <p class="sub mono" id="hash">—</p>
+    </div>
+    <a class="btn" href="javascript:history.back()">返回</a>
+  </div>
+
+  <div id="body"><div class="empty">正在从链上读取…</div></div>
+</main>
+
+<script src="/static/common.js?v=6"></script>
+<script>
+function argText(v) {
+  if (typeof v === 'string' && v.startsWith('0x') && v.length > 20) {
+    return `${v.slice(0, 18)}…${v.slice(-8)}`;
+  }
+  return String(v);
+}
+
+function argsTable(args) {
+  const keys = Object.keys(args || {});
+  if (!keys.length) return '<span class="muted small">无参数</span>';
+  return `<table class="table">` + keys.map((k) =>
+    `<tr><td style="width:140px" class="muted">${App.esc(k)}</td><td class="mono" style="word-break:break-all">${App.esc(argText(args[k]))}</td></tr>`
+  ).join('') + `</table>`;
+}
+
+function eventBlock(e) {
+  const args = Object.entries(e.args || {}).map(([k, v]) =>
+    `<span class="tag-s">${App.esc(k)}=${App.esc(argText(v))}</span>`
+  ).join(' ');
+  return `<div class="card tight" style="margin-bottom:8px">
+    <div class="flex" style="justify-content:space-between">
+      <div><b>${App.esc(e.event)}</b> <span class="small">· ${App.esc(e.contract)}</span></div>
+      <span class="mono muted">${App.short(e.address || '')}</span>
+    </div>
+    <div class="pill-row" style="margin-top:6px">${args || '<span class="small muted">无参数</span>'}</div>
+  </div>`;
+}
+
+async function load() {
+  const hash = location.pathname.split('/').pop();
+  const box = document.getElementById('body');
+  try {
+    const t = await App.api(`/api/tx/${hash}`);
+    document.getElementById('hash').textContent = t.hash;
+    document.getElementById('title').innerHTML = `交易详情 ${t.status === 1 ? '<span class="badge green">执行成功</span>' : '<span class="badge red">执行失败</span>'}`;
+
+    const rows = [
+      ['区块', `#${t.block}`],
+      ['时间', App.fmtFull(t.block_time)],
+      ['发送方', `<span class="mono">${t.from}</span>`],
+      ['接收合约', t.to ? `<span class="mono">${t.to}</span>${t.contract ? ` <span class="tag-s">${t.contract}</span>` : ''}` : '—'],
+      ['金额', `${App.fmtEth(t.value_wei / 1e18, 6)} ETH`],
+      ['gas 用量', Number(t.gas_used).toLocaleString('zh-CN')],
+      ['gas 价格', `${(Number(t.gas_price) / 1e9).toFixed(4)} gwei`],
+      ['手续费', `${App.fmtEth(t.fee_wei / 1e18, 8)} ETH`],
+      ['nonce', t.nonce],
+    ];
+
+    box.innerHTML = `<div class="card">
+      <table class="table">${rows.map(([k, v]) =>
+        `<tr><td style="width:130px" class="muted">${k}</td><td>${v}</td></tr>`).join('')}</table>
+    </div>
+
+    <div class="card mt">
+      <div class="card-head"><h2>合约调用</h2>
+        <span class="hint">${t.input ? '已按 ABI 解码' : '原始输入'}</span></div>
+      ${t.input
+        ? `<div class="flex" style="margin-bottom:6px"><span class="tag-s">function</span><b class="mono">${App.esc(t.input.function)}()</b></div>${argsTable(t.input.args)}`
+        : `<div class="mono small" style="word-break:break-all">${App.esc((t.raw_input || '0x').slice(0, 400))}</div>`}
+    </div>
+
+    <div class="mt">
+      <div class="section-head"><h2>触发的事件</h2><span class="hint">${t.events.length} 条</span></div>
+      ${t.events.length ? t.events.map(eventBlock).join('') : '<div class="empty">这笔交易没有产生事件</div>'}
+    </div>`;
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${App.esc(e.message)}</div>`;
+  }
+}
+
+App.init('home', load);
+</script>
+</body>
+</html>

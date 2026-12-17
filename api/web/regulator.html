@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>监管视图 · 链上招投标</title>
+<link rel="stylesheet" href="/static/app.css?v=7">
+<style>
+  .table th.first { padding-left:16px; }
+  .table th.last { padding-right:16px; }
+  .loading-cell { padding:28px; }
+</style>
+</head>
+<body>
+<div id="topbar" class="topbar"></div>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <h1>监管视图</h1>
+      <p class="sub">只读 · 全部数据由链上事件重建，可逐条回溯到交易哈希</p>
+    </div>
+    <div class="btn-row">
+      <a class="btn" href="/api/health" target="_blank">索引健康</a>
+      <button class="btn" id="btnRefresh">刷新</button>
+    </div>
+  </div>
+
+  <div class="kpis stagger">
+    <div class="kpi"><div class="k">项目总数</div><div class="v" id="kProjects">—<small>个</small></div><div class="s" id="kActive">—</div></div>
+    <div class="kpi"><div class="k">合同总额</div><div class="v" id="kAwarded">—<small>ETH</small></div><div class="s" id="kBudget">预算合计 —</div></div>
+    <div class="kpi"><div class="k">已放款</div><div class="v" id="kReleased">—<small>ETH</small></div><div class="s">按里程碑自动执行</div></div>
+    <div class="kpi"><div class="k">托管余额</div><div class="v" id="kHeld">—<small>ETH</small></div><div class="s" id="kInvariant">—</div></div>
+    <div class="kpi"><div class="k">索引延迟</div><div class="v" id="kLag">—<small>块</small></div><div class="s" id="kEvents">事件 —</div></div>
+  </div>
+
+  <div class="grid2 wide">
+    <section class="card sheet">
+      <div class="card-head plain">
+        <h2>项目台账</h2>
+        <span class="hint">点任意一行看全程时间线</span>
+      </div>
+      <div class="table-wrap">
+        <table class="table" id="tbl">
+          <thead>
+            <tr>
+              <th class="first">项目</th>
+              <th>状态</th>
+              <th class="num">预算</th>
+              <th class="num">中标价</th>
+              <th class="num">节约</th>
+              <th class="num">参与 / 有效</th>
+              <th class="right last">操作</th>
+            </tr>
+          </thead>
+          <tbody><tr><td colspan="7" class="center muted loading-cell">正在读取…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head"><h2>告警</h2><span class="hint" id="alertCount"></span></div>
+      <div id="alerts"><div class="empty">正在读取…</div></div>
+      <div class="card tight mt">
+        <h3 class="note-title">监管能查什么</h3>
+        <p class="small note-copy">
+          每一步操作都有交易哈希；报价在揭示前只有哈希上链；<br>
+          保证金三态（锁定 / 转履约 / 退还或罚没）可逐笔核对；<br>
+          托管合约余额必须恒等于应付负债，差额即告警。
+        </p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script src="/static/common.js?v=6"></script>
+<script>
+let tenders = [];
+
+function savingCell(t) {
+  if (!t.winning_price_eth) return '<span class="muted">—</span>';
+  const b = Number(t.budget_eth), w = Number(t.winning_price_eth);
+  if (!b) return '—';
+  const pct = ((b - w) / b) * 100;
+  return `<span class="${pct >= 0 ? 'green-t' : 'red-t'}">${pct.toFixed(1)}%</span>`;
+}
+
+function rowHTML(t) {
+  return `<tr class="clickable" data-addr="${t.address}">
+    <td style="padding-left:16px">
+      <div style="font-weight:600">${App.esc(t.title || '未命名')}</div>
+      <div class="mono muted">${App.short(t.address)}</div>
+    </td>
+    <td>${App.stateBadge(t)}</td>
+    <td class="num">${App.fmtEth(t.budget_eth)}</td>
+    <td class="num">${t.winning_price_eth ? App.fmtEth(t.winning_price_eth) : '—'}</td>
+    <td class="num">${savingCell(t)}</td>
+    <td class="num">${t.participant_count ?? '—'} / ${t.valid_reveals}</td>
+    <td class="right nowrap" style="padding-right:16px">
+      <a class="btn sm" href="/api/tender/${t.address}/result.csv">CSV</a>
+    </td>
+  </tr>`;
+}
+
+async function openTimeline(addr) {
+  App.openDrawer('项目时间线', '读取中…', '<div class="empty">加载中…</div>');
+  try {
+    const [tl, rv] = await Promise.all([
+      App.api(`/api/tender/${addr}/timeline`),
+      App.api(`/api/tender/${addr}/reveals`),
+    ]);
+    const keyEvents = new Set([
+      'TenderCreated', 'AddendumAdded', 'Finalized', 'Funded', 'MilestoneReleased',
+      'Cancelled', 'CancelRequested', 'CancelApproved', 'CancelRejected',
+      'Unfunded', 'PerformanceSlashed',
+    ]);
+    const drawer = document.getElementById('drawerBody');
+    const tlHTML = tl.items.map((it) => `
+      <div class="tl-item ${keyEvents.has(it.event) ? 'key' : ''}">
+        <div class="h">
+          <span class="seq">#${it.seq}</span>
+          <span class="lb">${App.esc(it.label)}</span>
+          <span class="tm">${it.time ? App.fmtTime(new Date(it.time.replace(' ', 'T')).getTime() / 1000) : '—'}</span>
+        </div>
+        <div class="dt">${App.esc(it.detail)}</div>
+        <div class="tx">${App.txLink(it.tx)} · 区块 ${it.block}</div>
+      </div>`).join('');
+
+    const rankRows = rv.items.map((x) => `
+      <tr>
+        <td class="num">${x.ok ? '#' + x.rank : '—'}</td>
+        <td class="mono">${App.short(x.bidder)} ${x.won ? '<span class="badge green">中标</span>' : ''}</td>
+        <td class="num">${x.ok ? App.fmtEth(x.price_eth) + ' ETH' : '<span class="red-t">哈希不匹配</span>'}</td>
+        <td class="right">${App.txLink(x.tx)}</td>
+      </tr>`).join('');
+
+    drawer.innerHTML = `
+      <div class="metas" style="border-top:none;padding-top:0">
+        <div class="m"><span>预算</span><b>${App.fmtEth(rv.budget_eth)} ETH</b></div>
+        <div class="m"><span>中标价</span><b>${rv.winning_price_eth ? App.fmtEth(rv.winning_price_eth) + ' ETH' : '—'}</b></div>
+        <div class="m"><span>有效揭示</span><b>${rv.valid} 家</b></div>
+        <div class="m"><span>状态</span><b>${App.esc(tl.state_label)}</b></div>
+      </div>
+      <div class="btn-row" style="margin:16px 0 14px">
+        <button class="btn sm primary" data-tab="tl">事件时间线 ${tl.count}</button>
+        <button class="btn sm" data-tab="rv">报价比对 ${rv.items.length}</button>
+        <a class="btn sm" href="/api/tender/${addr}/result.csv">导出 CSV</a>
+      </div>
+      <div id="tabTl"><div class="tl">${tlHTML || '<div class="empty">没有事件</div>'}</div></div>
+      <div id="tabRv" style="display:none">
+        <table class="table"><thead><tr><th>排名</th><th>投标人</th><th class="num">报价</th><th class="right">交易</th></tr></thead>
+        <tbody>${rankRows || '<tr><td colspan="4" class="center muted">还没有人揭示</td></tr>'}</tbody></table>
+        <p class="small mt">判定规则：有效揭示满 3 家且最低价不超预算才定标；同价按揭示先后定序。</p>
+      </div>`;
+
+    drawer.querySelector('[data-tab="tl"]').onclick = (e) => {
+      document.getElementById('tabTl').style.display = '';
+      document.getElementById('tabRv').style.display = 'none';
+      e.target.classList.add('primary');
+      drawer.querySelector('[data-tab="rv"]').classList.remove('primary');
+    };
+    drawer.querySelector('[data-tab="rv"]').onclick = (e) => {
+      document.getElementById('tabTl').style.display = 'none';
+      document.getElementById('tabRv').style.display = '';
+      e.target.classList.add('primary');
+      drawer.querySelector('[data-tab="tl"]').classList.remove('primary');
+    };
+    document.getElementById('drawerSub').innerHTML = `${App.esc(tl.title)} · <span class="mono">${addr}</span>`;
+  } catch (e) {
+    document.getElementById('drawerBody').innerHTML = `<div class="empty">${App.esc(e.message)}</div>`;
+  }
+}
+
+function alertHTML(a) {
+  return `<div class="alert ${a.level}">
+    <div class="bar"></div>
+    <div class="grow">
+      <div class="t">${App.esc(a.kind)} · ${App.esc(a.title || '')}</div>
+      <div class="d">${App.esc(a.detail)}</div>
+      <div class="time">${a.tender ? App.short(a.tender) + ' · ' : ''}${App.fmtTime(a.time)}</div>
+    </div>
+  </div>`;
+}
+
+async function load() {
+  try {
+    const [ov, list, al] = await Promise.all([
+      App.api('/api/overview'),
+      App.api('/api/tenders?limit=200'),
+      App.api('/api/alerts'),
+    ]);
+
+    document.getElementById('kProjects').innerHTML = `${ov.projects}<small>个</small>`;
+    document.getElementById('kActive').textContent = `进行中 ${ov.active} 个 · ${ov.bidders} 家投标方参与`;
+    document.getElementById('kAwarded').innerHTML = `${App.fmtEth(ov.awarded_eth)}<small>ETH</small>`;
+    document.getElementById('kBudget').textContent = `预算合计 ${App.fmtEth(ov.budget_eth)} ETH`;
+    document.getElementById('kReleased').innerHTML = `${App.fmtEth(ov.released_eth)}<small>ETH</small>`;
+    document.getElementById('kHeld').innerHTML = `${App.fmtEth(ov.escrow_held_eth)}<small>ETH</small>`;
+    document.getElementById('kInvariant').innerHTML = ov.escrow_balanced
+      ? `<span class="green-t">✓ 等于应付负债 ${App.fmtEth(ov.escrow_liabilities_eth)} ETH</span>`
+      : `<span class="red-t">✗ 与负债 ${App.fmtEth(ov.escrow_liabilities_eth)} ETH 不符</span>`;
+    document.getElementById('kLag').innerHTML = `${ov.lag ?? '—'}<small>块</small>`;
+    document.getElementById('kEvents').textContent = `事件 ${ov.events} 条 · 存证 ${ov.documents} 份`;
+
+    tenders = list.items;
+    document.querySelector('#tbl tbody').innerHTML = tenders.length
+      ? tenders.map(rowHTML).join('')
+      : '<tr><td colspan="7" class="center muted" style="padding:30px">还没有项目</td></tr>';
+
+    document.getElementById('alertCount').textContent = al.total ? `${al.total} 条` : '无';
+    document.getElementById('alerts').innerHTML = al.total
+      ? al.items.map(alertHTML).join('')
+      : '<div class="empty" style="padding:22px">没有异常，链上账实相符。</div>';
+  } catch (e) {
+    App.toast(e.message, 'err', 8000);
+  }
+}
+
+document.querySelector('#tbl').addEventListener('click', (ev) => {
+  const csv = ev.target.closest('a');
+  if (csv) return;
+  const tr = ev.target.closest('tr[data-addr]');
+  if (tr) openTimeline(tr.dataset.addr);
+});
+
+document.getElementById('btnRefresh').onclick = () => load();
+
+App.init('regulator', async () => {
+  App.setRefresh(load);
+  await load();
+  const q = new URLSearchParams(location.search).get('tender');
+  if (q) openTimeline(q);
+});
+</script>
+</body>
+</html>

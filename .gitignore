@@ -1,0 +1,15 @@
+.env
+accounts.json
+__pycache__/
+*.pyc
+.venv/
+out/
+cache/
+broadcast/
+data/*.db
+data/*.db-*
+data/_verify/
+storage/files/
+state.json
+*.log
+.DS_Store

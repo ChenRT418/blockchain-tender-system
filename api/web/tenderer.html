@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>招标方控制台 · 链上招投标</title>
+<link rel="stylesheet" href="/static/app.css?v=7">
+</head>
+<body>
+<div id="topbar" class="topbar"></div>
+
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <h1>招标方控制台</h1>
+      <p class="sub">发布项目 → 接收密封承诺 → 开标定标 → 存入项目款 → 逐期验收放款</p>
+    </div>
+    <button class="btn" id="btnRefresh">刷新数据</button>
+  </div>
+
+  <div class="grid2">
+    <section class="card">
+      <div class="card-head">
+        <h2>发布招标</h2>
+        <span class="hint">S1 · 上链即生效</span>
+      </div>
+
+      <form id="createForm" autocomplete="off">
+        <div class="field">
+          <label for="fTitle">项目名称</label>
+          <input id="fTitle" type="text" maxlength="60" placeholder="例：区级医保结算平台二期" value="区级医保结算平台二期">
+        </div>
+
+        <div class="row2">
+          <div class="field">
+            <label for="fBudget">预算（ETH）</label>
+            <input id="fBudget" type="number" min="0.01" step="0.01" value="100">
+          </div>
+          <div class="field">
+            <label for="fBond">投标保证金（%）</label>
+            <input id="fBond" type="number" min="1" max="50" step="0.5" value="5">
+            <div class="tip">预计 <b id="bondPreview">5.0000</b> ETH / 家</div>
+          </div>
+        </div>
+
+        <div class="row2">
+          <div class="field">
+            <label for="fCommit">承诺期（分钟）</label>
+            <input id="fCommit" type="number" min="1" step="1" value="10">
+          </div>
+          <div class="field">
+            <label for="fReveal">揭示期（分钟）</label>
+            <input id="fReveal" type="number" min="1" step="1" value="10">
+          </div>
+        </div>
+
+        <div class="row2">
+          <div class="field">
+            <label for="fDelivery">交付期（天）</label>
+            <input id="fDelivery" type="number" min="0" step="1" value="30">
+            <div class="tip">0 表示不设违约截止</div>
+          </div>
+          <div class="field">
+            <label for="fMilestones">里程碑比例（%）</label>
+            <input id="fMilestones" type="text" value="30,40,30">
+            <div class="tip">逗号分隔，总和必须 100</div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="fDoc">招标文件（必选，哈希随立项一起上链）</label>
+          <input id="fDoc" type="file">
+          <div class="tip">只把文件的 SHA-256 写进合约，原文留在本地；发布后哈希不可改，想补充就发澄清补遗。</div>
+        </div>
+
+        <div class="field">
+          <label class="check"><input id="fRegistry" type="checkbox"> 要求投标方已做资质备案</label>
+        </div>
+
+        <button class="btn primary block" id="btnCreate" type="submit">发布项目</button>
+        <div class="txline" id="createTx"></div>
+        <div class="tip mt">演示建议：承诺期 3 分钟、揭示期 2 分钟，然后用右上角「演示时钟」推进时间。</div>
+      </form>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>我的项目</h2>
+        <span class="hint" id="count"></span>
+      </div>
+      <div id="list" class="stack">
+        <div class="empty">正在读取…</div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script src="/static/common.js?v=6"></script>
+<script>
+const lastTx = new Map();
+
+function milestonesFromInput(raw) {
+  const parts = String(raw).split(/[,，\s]+/).filter(Boolean).map(Number);
+  return parts;
+}
+
+function updateBondPreview() {
+  const b = Number(document.getElementById('fBudget').value || 0);
+  const p = Number(document.getElementById('fBond').value || 0);
+  document.getElementById('bondPreview').textContent = App.fmtEth((b * p) / 100, 4);
+}
+document.getElementById('fBudget').addEventListener('input', updateBondPreview);
+document.getElementById('fBond').addEventListener('input', updateBondPreview);
+
+function countdownCell(item) {
+  if (item.state === 1) {
+    return `<div class="m"><span>承诺截止</span><b data-deadline="${item.commit_deadline}" data-tone="auto" data-prefix="剩 ">—</b></div>`;
+  }
+  if (item.state === 2) {
+    return `<div class="m"><span>揭示截止</span><b data-deadline="${item.reveal_deadline}" data-tone="auto" data-prefix="剩 ">—</b></div>`;
+  }
+  return `<div class="m"><span>揭示截止</span><b>${App.fmtTime(item.reveal_deadline)}</b></div>`;
+}
+
+function stepsHTML(item) {
+  if (!item.milestones || !item.milestones.length) return '';
+  return `<div class="steps">` + item.milestones.map((m) => {
+    const cls = m.status === 'accepted' ? 'done'
+      : m.status === 'submitted' ? 'submitted'
+      : (m.id === item.next_milestone ? 'next' : '');
+    const label = m.status === 'accepted' ? '已放款'
+      : m.status === 'submitted' ? '待验收' : '未开始';
+    return `<div class="step ${cls}"><b>第 ${m.id + 1} 期 · ${(m.bps / 100).toFixed(0)}%</b>${label}</div>`;
+  }).join('') + `</div>`;
+}
+
+function actionsHTML(item) {
+  const btn = (act, cls, text, extra = '') =>
+    `<button class="btn ${cls}" data-act="${act}" data-addr="${item.address}" ${extra}>${text}</button>`;
+
+  const out = [];
+  if (item.can_finalize) out.push(btn('finalize', 'primary', '开标定标'));
+  else if (item.state === 2) out.push(`<button class="btn" disabled>等待揭示截止（${App.fmtTime(item.reveal_deadline)}）</button>`);
+
+  if (item.can_fund) out.push(btn('fund', 'primary', `存入项目款 ${App.fmtEth(item.fund_eth)} ETH`));
+  if (item.fund_overdue) out.push(btn('abort', 'danger', '逾期未存项目款？立即解约'));
+
+  if (item.state === 4) {
+    const id = item.next_milestone;
+    if (item.can_accept) out.push(btn('accept', 'primary', `验收第 ${id + 1} 期并放款`, `data-id="${id}"`));
+    else if (item.next_milestone_status === 'submitted') out.push(btn('accept', 'primary', `验收第 ${id + 1} 期`, `data-id="${id}"`));
+    else out.push(`<button class="btn" disabled>等待中标方提交第 ${id + 1} 期</button>`);
+    if (item.can_slash) out.push(btn('slash', 'danger', '逾期罚没履约保证金'));
+  }
+
+  if (item.can_add_addendum) out.push(btn('addendum', 'ghost', '追加澄清补遗'));
+  if (item.can_cancel) out.push(btn('cancel', 'danger', '撤销项目（公告期内）'));
+  if (item.can_request_cancel)
+    out.push(btn('request_cancel', 'danger', `申请撤销（交补偿 ${App.fmtEth(item.compensation_required_eth)} ETH）`));
+  if (item.cancel_requested)
+    out.push(`<button class="btn" disabled>撤销申请已提交，等监管多签批准</button>`);
+
+  out.push(`<a class="btn ghost" href="/regulator?tender=${item.address}">时间线 / 投标情况</a>`);
+  return out.join('');
+}
+
+function cardHTML(item) {
+  const tx = lastTx.get(item.address);
+  return `<article class="card" data-card="${item.address}">
+    <div class="proj-head">
+      <div>
+        <div class="proj-title">${App.esc(item.title || '未命名项目')}</div>
+        <div class="proj-sub">${item.address}</div>
+      </div>
+      ${App.stateBadge(item)}
+    </div>
+    <div class="metas">
+      <div class="m"><span>预算</span><b>${App.fmtEth(item.budget_eth)} ETH</b></div>
+      <div class="m"><span>中标价</span><b>${item.winning_price_eth ? App.fmtEth(item.winning_price_eth) + ' ETH' : '—'}</b></div>
+      <div class="m"><span>参与 / 有效揭示</span><b>${item.participants} / ${item.valid_reveals}</b></div>
+      ${countdownCell(item)}
+      <div class="m"><span>已放款</span><b>${App.fmtEth(item.released_eth)} ETH</b></div>
+      <div class="m"><span>中标人</span><b>${item.winner ? App.short(item.winner) : '—'}</b></div>
+    </div>
+    ${stepsHTML(item)}
+    <div class="tip mono" style="margin-top:6px">招标文件 ${item.doc_hash ? item.doc_hash.slice(0, 18) + '…' : '—'}${
+      item.addenda_count ? ` · 补遗 ${item.addenda_count} 条` : ''
+    }${item.compensation_pool_eth && item.compensation_pool_eth !== '0' ? ` · 补偿池 ${App.fmtEth(item.compensation_pool_eth)} ETH` : ''}</div>
+    <div class="actions">${actionsHTML(item)}</div>
+    <div class="txline">${tx ? `最近交易 ${App.txLink(tx.hash)} · 区块 ${tx.block} · gas ${tx.gas}` : ''}</div>
+  </article>`;
+}
+
+async function load() {
+  if (!App.account) return;
+  const box = document.getElementById('list');
+  try {
+    const data = await App.api(`/api/account/${App.account.address}/projects`);
+    document.getElementById('count').textContent = `${data.items.length} 个项目 · 合计 ${data.items.reduce((s, i) => s + Number(i.budget_eth), 0).toLocaleString('zh-CN')} ETH`;
+    box.innerHTML = data.items.length
+      ? data.items.map(cardHTML).join('')
+      : `<div class="empty">还没有项目。左边填个名称和预算，点「发布项目」就上链了。</div>`;
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${App.esc(e.message)}</div>`;
+  }
+}
+
+document.getElementById('list').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn) return;
+  const act = btn.dataset.act;
+  const addr = btn.dataset.addr;
+  const id = Number(btn.dataset.id || 0);
+
+  const labels = {
+    finalize: '开标定标', fund: '存入项目款', accept: '验收放款',
+    cancel: '撤销项目', slash: '逾期罚没', abort: '逾期解约',
+    addendum: '澄清补遗上链', request_cancel: '撤销申请（附补偿金）',
+  };
+  const risky = ['cancel', 'slash', 'abort', 'request_cancel'];
+  if (risky.includes(act) && !confirm(`确认${labels[act]}？这一步会写链，不能撤回。`)) return;
+
+  // 补遗需要先选一份文件，再算哈希上链
+  let addendumHash = null;
+  if (act === 'addendum') {
+    const picked = await App.pickFile('选择要追加的澄清补遗文件');
+    if (!picked) return;
+    const doc = await App.upload(picked, 'tender_addendum', addr);
+    addendumHash = '0x' + doc.sha256;
+  }
+
+  await App.busy(btn, async () => {
+    try {
+      let url = '';
+      let body = { tender: addr };
+      if (act === 'finalize') url = '/api/tx/finalize';
+      else if (act === 'fund') url = '/api/tx/fund';
+      else if (act === 'cancel') url = '/api/tx/cancel';
+      else if (act === 'slash') url = '/api/tx/slash_performance';
+      else if (act === 'abort') url = '/api/tx/abort_unfunded';
+      else if (act === 'request_cancel') url = '/api/tx/request_cancel';
+      else if (act === 'addendum') { url = '/api/tx/addendum'; body.file_hash = addendumHash; }
+      else if (act === 'accept') { url = '/api/tx/accept_milestone'; body.id = id; }
+
+      const r = await App.api(url, { method: 'POST', body });
+      lastTx.set(addr, { hash: r.hash, block: r.block, gas: r.gas });
+      let msg = `${labels[act]}成功`;
+      if (r.failed) msg += '，但有效投标不足，已流标';
+      else if (r.winner) msg += `，中标人 ${App.short(r.winner)}`;
+      else if (r.amount_eth) msg += `，金额 ${App.fmtEth(r.amount_eth)} ETH`;
+      else if (r.paid_eth) msg += `，已交补偿金 ${App.fmtEth(r.paid_eth)} ETH，等监管批准`;
+      App.toast(msg, 'ok', 6000);
+      await load();
+    } catch (e) {
+      App.toast(e.message + (e.code ? `（${e.code}）` : ''), 'err', 8000);
+    }
+  });
+});
+
+document.getElementById('btnRefresh').onclick = () => load();
+
+document.getElementById('createForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const btn = document.getElementById('btnCreate');
+  const title = document.getElementById('fTitle').value.trim();
+  const budget = document.getElementById('fBudget').value;
+  const bondPct = Number(document.getElementById('fBond').value);
+  const ms = milestonesFromInput(document.getElementById('fMilestones').value);
+
+  if (!title) return App.toast('先填项目名称', 'err');
+  if (!ms.length || ms.length > 10 || ms.some((x) => !x || x <= 0)) return App.toast('里程碑比例格式不对，例：30,40,30', 'err');
+  if (ms.reduce((a, b) => a + b, 0) !== 100) return App.toast(`里程碑总和是 ${ms.reduce((a, b) => a + b, 0)}%，必须等于 100%`, 'err');
+
+  await App.busy(btn, async () => {
+    try {
+      const r = await App.api('/api/tx/tender', {
+        method: 'POST',
+        body: {
+          title,
+          budget_eth: budget,
+          bond_bps: Math.round(bondPct * 100),
+          commit_minutes: Number(document.getElementById('fCommit').value),
+          reveal_minutes: Number(document.getElementById('fReveal').value),
+          delivery_days: Number(document.getElementById('fDelivery').value),
+          milestones: ms.map((x) => Math.round(x * 100)),
+          require_registry: document.getElementById('fRegistry').checked,
+        },
+      });
+      document.getElementById('createTx').innerHTML =
+        `已上链 ${App.txLink(r.hash, true)} · 区块 ${r.block} · 合同 ${App.short(r.tender)}`;
+      App.toast(`项目已发布，承诺期 ${document.getElementById('fCommit').value} 分钟`, 'ok', 6000);
+      await load();
+    } catch (e) {
+      App.toast(e.message + (e.code ? `（${e.code}）` : ''), 'err', 8000);
+    }
+  });
+});
+
+App.init('tenderer', async () => {
+  updateBondPreview();
+  App.setRefresh(load);
+  await load();
+});
+</script>
+</body>
+</html>

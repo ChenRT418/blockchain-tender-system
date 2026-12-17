@@ -1,0 +1,59 @@
+{
+  "_note": "Local anvil demo accounts only. Copy to accounts.json and fill key with the private keys printed by your local anvil. Never use real assets or mainnet keys.",
+  "accounts": [
+    {
+      "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+      "key": "REPLACE_WITH_LOCAL_ANVIL_PRIVATE_KEY",
+      "name": "市政务云中心",
+      "role": "tenderer"
+    },
+    {
+      "address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+      "key": "REPLACE_WITH_LOCAL_ANVIL_PRIVATE_KEY",
+      "name": "市交通集团",
+      "role": "tenderer"
+    },
+    {
+      "address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "key": "REPLACE_WITH_LOCAL_ANVIL_PRIVATE_KEY",
+      "name": "云启科技",
+      "role": "bidder"
+    },
+    {
+      "address": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "key": "REPLACE_WITH_LOCAL_ANVIL_PRIVATE_KEY",
+      "name": "数联信息",
+      "role": "bidder"
+    },
+    {
+      "address": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "key": "REPLACE_WITH_LOCAL_ANVIL_PRIVATE_KEY",
+      "name": "安恒智造",
+      "role": "bidder"
+    },
+    {
+      "address": "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720",
+      "key": "REPLACE_WITH_LOCAL_ANVIL_PRIVATE_KEY",
+      "name": "公共资源交易监管",
+      "role": "regulator"
+    },
+    {
+      "address": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "key": "REPLACE_WITH_LOCAL_ANVIL_PRIVATE_KEY",
+      "name": "监管委员·甲",
+      "role": "committee"
+    },
+    {
+      "address": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "key": "REPLACE_WITH_LOCAL_ANVIL_PRIVATE_KEY",
+      "name": "监管委员·乙",
+      "role": "committee"
+    },
+    {
+      "address": "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f",
+      "key": "REPLACE_WITH_LOCAL_ANVIL_PRIVATE_KEY",
+      "name": "监管委员·丙",
+      "role": "committee"
+    }
+  ]
+}
